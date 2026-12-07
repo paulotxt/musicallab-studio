@@ -17,6 +17,10 @@ from pathlib import Path
 
 MANIFEST_PATH = Path(__file__).with_name("manifest.json")
 _CHUNK = 1024 * 1024
+# "demucs": one Demucs model or bag. "vocals_refined" (ADR-017): files[0] is the Mel-Band RoFormer
+# vocal model, files[1] the HT Demucs model applied to the instrumental (mix minus vocals).
+PIPELINES = ("demucs", "vocals_refined")
+VOCALS_REFINED_SOURCES = ("drums", "bass", "other", "vocals")
 
 
 @dataclass(frozen=True)
@@ -25,6 +29,7 @@ class ModelFile:
     url: str
     size: int
     sha256: str
+    family: str | None = None  # folder under models/; defaults to the model's family (shared files)
 
 
 @dataclass(frozen=True)
@@ -39,6 +44,7 @@ class ModelSpec:
     sources: tuple[str, ...]
     files: tuple[ModelFile, ...]
     weights: tuple[tuple[float, ...], ...] | None
+    pipeline: str = "demucs"
 
     @property
     def size_bytes(self) -> int:
@@ -69,12 +75,20 @@ def _parse(data: dict) -> Manifest:  # type: ignore[type-arg]
         for f in files:
             if not f.url.startswith("https://") or len(f.sha256) != 64 or "/" in f.name or "\\" in f.name:
                 raise ValueError(f"invalid manifest entry {f.name}")
+        for f in files:
+            if f.family is not None and not f.family.isidentifier():
+                raise ValueError(f"invalid manifest entry {f.name}")
         weights = tuple(tuple(w) for w in raw["weights"]) if raw.get("weights") else None
+        pipeline = raw.get("pipeline", "demucs")
+        if pipeline not in PIPELINES:
+            raise ValueError(f"unknown pipeline {pipeline}")
         spec = ModelSpec(
             id=raw["id"], family=raw["family"], name=raw["name"], description=raw["description"],
             version=raw["version"], license=raw["license"], recommended=bool(raw["recommended"]),
-            sources=tuple(raw["sources"]), files=files, weights=weights,
+            sources=tuple(raw["sources"]), files=files, weights=weights, pipeline=pipeline,
         )
+        if pipeline == "vocals_refined" and (len(files) != 2 or spec.sources != VOCALS_REFINED_SOURCES):
+            raise ValueError(f"invalid vocals_refined model {spec.id}")
         if weights is not None and (
             len(weights) != len(files) or any(len(w) != len(spec.sources) for w in weights)
         ):
@@ -93,7 +107,27 @@ def get_spec(model_id: str) -> ModelSpec | None:
 
 
 def file_path(models_dir: Path, spec: ModelSpec, model_file: ModelFile) -> Path:
-    return models_dir / spec.family / model_file.name
+    return models_dir / (model_file.family or spec.family) / model_file.name
+
+
+def host_allowed(host: str | None, allowed_hosts: frozenset[str]) -> bool:
+    """Exact host, or an entry starting with "." matching that domain's subdomains (CDNs)."""
+    if not host:
+        return False
+    host = host.lower()
+    return host in allowed_hosts or any(
+        entry.startswith(".") and host.endswith(entry) for entry in allowed_hosts
+    )
+
+
+def demucs_part(spec: ModelSpec) -> ModelSpec:
+    """The HT Demucs model inside a vocals_refined pipeline, as a plain Demucs spec."""
+    f = spec.files[1]
+    return ModelSpec(
+        id=f"{spec.id}:demucs", family=f.family or spec.family, name=spec.name,
+        description=spec.description, version=spec.version, license=spec.license,
+        recommended=False, sources=VOCALS_REFINED_SOURCES, files=(f,), weights=None,
+    )
 
 
 def sha256_file(path: Path, on_bytes=None) -> str:  # type: ignore[no-untyped-def]
@@ -124,23 +158,25 @@ class ModelIntegrityError(RuntimeError):
 
 def verify_files(models_dir: Path, spec: ModelSpec) -> list[Path]:
     """Full SHA-256 check of every file (memoized per path/size/mtime). Raises on mismatch."""
-    paths: list[Path] = []
-    for f in spec.files:
-        path = file_path(models_dir, spec, f)
-        try:
-            stat = path.stat()
-        except OSError:
-            raise ModelIntegrityError(f"Arquivo do modelo ausente: {f.name}") from None
-        key = (str(path), stat.st_size, stat.st_mtime_ns)
+    return [verify_file(models_dir, spec, f) for f in spec.files]
+
+
+def verify_file(models_dir: Path, spec: ModelSpec, f: ModelFile) -> Path:
+    """Full SHA-256 check of one file (memoized per path/size/mtime). Raises on mismatch."""
+    path = file_path(models_dir, spec, f)
+    try:
+        stat = path.stat()
+    except OSError:
+        raise ModelIntegrityError(f"Arquivo do modelo ausente: {f.name}") from None
+    key = (str(path), stat.st_size, stat.st_mtime_ns)
+    with _verified_lock:
+        known = _verified.get(key)
+    if known is None:
+        known = sha256_file(path)
         with _verified_lock:
-            known = _verified.get(key)
-        if known is None:
-            known = sha256_file(path)
-            with _verified_lock:
-                _verified[key] = known
-        if stat.st_size != f.size or known != f.sha256:
-            raise ModelIntegrityError(
-                f"Arquivo do modelo corrompido ou alterado: {f.name}. Remova e baixe o modelo de novo."
-            )
-        paths.append(path)
-    return paths
+            _verified[key] = known
+    if stat.st_size != f.size or known != f.sha256:
+        raise ModelIntegrityError(
+            f"Arquivo do modelo corrompido ou alterado: {f.name}. Remova e baixe o modelo de novo."
+        )
+    return path

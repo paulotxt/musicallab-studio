@@ -10,8 +10,9 @@ Cache: `cache_key` = SHA-256 over (SHA-256 of the original file, model id, hash 
 parameters, Demucs version, this module's version, output format). The same key in the same
 project is answered without a job (see the route); in another project the stems are copied.
 
-Progress (measured): decode 0.02-0.10, load 0.10-0.15, one step per model segment 0.15-0.88,
-encode 0.88-0.94, peaks 0.94-0.98. Cancellation is checked between segments.
+Progress (measured): decode 0.02-0.10, load 0.10-0.15, one step per model segment 0.15-0.88
+("vocals_refined": RoFormer chunks 0.15-0.58, Demucs segments 0.58-0.88), encode 0.88-0.94,
+peaks 0.94-0.98. Cancellation is checked between segments.
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ from musicallab_engine.config import Settings
 from musicallab_engine.db.models import Project, Separation, Track, new_id, utcnow
 from musicallab_engine.jobs import JobContext, JobHandler
 from musicallab_engine.separation import demucs_backend as backend
+from musicallab_engine.separation import roformer_backend
 
 logger = logging.getLogger(__name__)
 
@@ -50,8 +52,12 @@ class SeparationError(RuntimeError):
     """Separation failed for a reason the user can act on."""
 
 
-def separation_params() -> dict[str, object]:
-    return {"shifts": backend.SHIFTS, "overlap": backend.OVERLAP, "segment": None}
+def separation_params(spec: catalog.ModelSpec | None = None) -> dict[str, object]:
+    params: dict[str, object] = {"shifts": backend.SHIFTS, "overlap": backend.OVERLAP, "segment": None}
+    if spec is not None and spec.pipeline == "vocals_refined":
+        params["pipeline"] = spec.pipeline
+        params["roformer"] = roformer_backend.params()
+    return params
 
 
 def output_sample_rate(track: Track) -> int:
@@ -65,7 +71,7 @@ def compute_cache_key(original: Track, spec: catalog.ModelSpec) -> str:
         "model": spec.id,
         "model_version": spec.version,
         "weights_sha256": spec.combined_sha256,
-        "params": separation_params(),
+        "params": separation_params(spec),
         "demucs": backend.demucs_version(),
         "code": SEPARATION_CODE_VERSION,
         "output": {"codec": "flac", "bits": 24, "sample_rate": output_sample_rate(original)},
@@ -189,26 +195,18 @@ def make_separation_handler(settings: Settings, session_factory: sessionmaker[Se
                 ctx.check_cancelled()
 
                 report(0.10, f"Carregando o modelo {spec.name}", force=True)
-                model = backend.load(settings.models_dir, spec)
+                run = _pipeline(settings, spec, ctx, report)
                 ctx.check_cancelled()
 
                 device = backend.best_device()
-
-                def on_segment(done: int, total: int, where: str = "") -> None:
-                    label = f"Separando{where}: segmento {done} de {total}"
-                    report(0.15 + 0.73 * done / total, label, force=done == total)
-
                 report(0.15, "Separando", force=True)
                 try:
-                    stems = backend.separate(model, mix, device, on_segment, ctx.check_cancelled)
+                    stems = run(mix, device, "")
                 except backend.GpuOutOfMemory:
                     logger.warning("CUDA out of memory; retrying separation on CPU")
                     device = "cpu"
                     report(0.15, "Memória da GPU insuficiente; separando na CPU", force=True)
-                    stems = backend.separate(
-                        model, mix, device,
-                        lambda d, t: on_segment(d, t, " na CPU"), ctx.check_cancelled,
-                    )
+                    stems = run(mix, device, " na CPU")
                 del mix
                 peak = float(np.abs(stems).max()) if stems.size else 0.0
                 gain = CLIP_LIMIT / peak if peak > CLIP_LIMIT else 1.0
@@ -267,7 +265,7 @@ def make_separation_handler(settings: Settings, session_factory: sessionmaker[Se
                     Separation(
                         id=separation_id, project_id=project_id, source_track_id=original.id,
                         model_id=spec.id, model_version=spec.version, model_sha256=spec.combined_sha256,
-                        params_json=json.dumps(separation_params()), cache_key=key,
+                        params_json=json.dumps(separation_params(spec)), cache_key=key,
                         relative_dir=_rel(settings, stems_dir), device=device,
                         processing_s=round(time.monotonic() - started, 3), output_gain=gain,
                     )
@@ -295,6 +293,51 @@ def make_separation_handler(settings: Settings, session_factory: sessionmaker[Se
                 pass
 
     return handler
+
+
+def _pipeline(settings: Settings, spec: catalog.ModelSpec, ctx: JobContext, report: _Throttled):  # type: ignore[no-untyped-def]
+    """Loads the model(s) and returns run(mix, device, where) -> (sources, 2, samples)."""
+    if spec.pipeline == "demucs":
+        model = backend.load(settings.models_dir, spec)
+
+        def run_demucs(mix: np.ndarray, device: str, where: str) -> np.ndarray:
+            def on_segment(done: int, total: int) -> None:
+                report(0.15 + 0.73 * done / total, f"Separando{where}: segmento {done} de {total}",
+                       force=done == total)
+
+            return backend.separate(model, mix, device, on_segment, ctx.check_cancelled)
+
+        return run_demucs
+
+    # vocals_refined (ADR-017): vocals from the RoFormer, the rest from HT Demucs on the
+    # instrumental; "other" takes whatever is left so the four stems sum back to the mix.
+    vocal_model = roformer_backend.load(settings.models_dir, spec, spec.files[0])
+    ctx.check_cancelled()
+    demucs_model = backend.load(settings.models_dir, catalog.demucs_part(spec))
+
+    def run_refined(mix: np.ndarray, device: str, where: str) -> np.ndarray:
+        def on_vocals(done: int, total: int) -> None:
+            report(0.15 + 0.43 * done / total, f"Separando a voz{where}: trecho {done} de {total}",
+                   force=done == total)
+
+        def on_rest(done: int, total: int) -> None:
+            report(0.58 + 0.30 * done / total, f"Separando os instrumentos{where}: segmento {done} de {total}",
+                   force=done == total)
+
+        vocals = roformer_backend.separate(vocal_model, mix, device, on_vocals, ctx.check_cancelled)
+        return refine_stems(mix, vocals, lambda inst: backend.separate(
+            demucs_model, inst, device, on_rest, ctx.check_cancelled))
+
+    return run_refined
+
+
+def refine_stems(mix: np.ndarray, vocals: np.ndarray, split_instrumental) -> np.ndarray:  # type: ignore[no-untyped-def]
+    """(drums, bass, other, vocals) with other = instrumental - drums - bass (exact sum)."""
+    instrumental = mix - vocals
+    parts = split_instrumental(instrumental)  # Demucs order: drums, bass, other, vocals
+    drums, bass = parts[0], parts[1]
+    other = instrumental - drums - bass
+    return np.stack([drums, bass, other, vocals]).astype(np.float32, copy=False)
 
 
 def _write_peaks(flac: Path, destination: Path) -> None:

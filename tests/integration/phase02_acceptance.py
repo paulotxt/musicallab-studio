@@ -167,10 +167,10 @@ check("Home -> 0", pos() < 0.05)
 # -- 4. selection + loop -------------------------------------------------------------------------
 drag(wf["x"] + wf["w"] * 0.25, wf["x"] + wf["w"] * 0.375, y_wave)
 time.sleep(0.3)
-loop_btn_enabled = js("!document.querySelector('button[aria-pressed]').disabled")
+loop_btn_enabled = js("!document.querySelector('button[data-transport=\"loop\"]').disabled")
 check("drag creates selection", loop_btn_enabled)
 key("l")
-check("L turns loop on", js("document.querySelector('button[aria-pressed]').getAttribute('aria-pressed')") == "true")
+check("L turns loop on", js("document.querySelector('button[data-transport=\"loop\"]').getAttribute('aria-pressed')") == "true")
 loop = js("window.__mlabDev.engine.loop")
 print("  loop region:", loop)
 key(" ")
@@ -194,7 +194,7 @@ sw1 = js("(() => { const r = document.querySelector('.studio-waveform div').shad
 check("zoom widens the timeline", sw1[0] > sw0 * 3, f"{sw0} -> {sw1[0]} (view {sw1[1]})")
 shot("p02_loop_marker_zoom.png")
 key("Escape")
-check("Esc clears selection", js("document.querySelector('button[aria-pressed]').disabled"))
+check("Esc clears selection", js("document.querySelector('button[data-transport=\"loop\"]').disabled"))
 
 # -- 6. ALAC -> FLAC playback proxy --------------------------------------------------------------
 js(f"window.__mlabDev.importFile({json.dumps(str(ALAC))})")

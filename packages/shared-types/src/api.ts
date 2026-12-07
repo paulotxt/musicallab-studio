@@ -56,6 +56,12 @@ export interface Track {
   duration_s: number | null;
   size_bytes: number | null;
   sha256: string | null;
+  /** Mixer channel (Phase 04): fader in dB relative to the original; MIX_MIN_DB = silence. */
+  gain_db: number;
+  /** −1 (left) … 1 (right). */
+  pan: number;
+  muted: boolean;
+  soloed: boolean;
   created_at: IsoDateTime;
 }
 
@@ -180,4 +186,12 @@ export interface EngineStatus {
   pid: number | null;
   data_dir: string | null;
   error: string | null;
+}
+
+/** PATCH /tracks/{id}/mix (Phase 04); omitted fields keep their value. */
+export interface TrackMixPatch {
+  gain_db?: number;
+  pan?: number;
+  muted?: boolean;
+  soloed?: boolean;
 }

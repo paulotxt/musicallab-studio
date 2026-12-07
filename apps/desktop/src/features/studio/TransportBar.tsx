@@ -67,6 +67,7 @@ export function TransportBar({ disabled }: { disabled: boolean }) {
         variant={loopOn ? "primary" : "ghost"}
         title={selection ? "Repetir seleção (L)" : "Arraste na forma de onda para selecionar um trecho"}
         aria-pressed={loopOn}
+        data-transport="loop"
         disabled={disabled || !selection}
         icon={<Repeat size={14} />}
         onClick={toggleLoop}

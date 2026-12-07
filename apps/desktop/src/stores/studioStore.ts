@@ -4,7 +4,16 @@ import { create } from "zustand";
 import { audioEngine } from "../audio/engineInstance";
 import { fetchAudio, fetchPeaks } from "../audio/projectFiles";
 import type { LoopRegion } from "../audio/transport";
-import { layerLevels } from "../features/separation/stems";
+import {
+  type ChannelMix,
+  layerGains,
+  layerPans,
+  type ListenMode,
+  mixFromTrack,
+  mixPatch,
+  NEUTRAL_MIX,
+  snapDb,
+} from "../features/mixer/mix";
 import { errorMessage } from "../lib/format";
 import { api } from "../services/api";
 import { useEngineStore } from "./engineStore";
@@ -19,7 +28,10 @@ export function pixelsPerSecond(level: number, fitPps: number): number {
 
 type Status = "empty" | "loading" | "ready" | "no-audio" | "error";
 type StemsStatus = "none" | "loading" | "ready" | "error";
-export type ListenMode = "original" | "stems";
+export type { ListenMode };
+
+/** Mixer edits are saved this long after the last change (a fader drag sends one request). */
+const MIX_SAVE_DELAY_MS = 300;
 
 interface StudioState {
   status: Status;
@@ -39,15 +51,22 @@ interface StudioState {
   stemsError: string | null;
   stemPeaks: Record<string, Float32Array>;
   listen: ListenMode;
-  stemOn: Record<string, boolean>;
+  /** Mixer channel per stem name (Phase 04), saved on the stem's track. */
+  mix: Record<string, ChannelMix>;
 
   open: (projectId: string) => Promise<void>;
   /** Loads a separation's stems (null = newest of the project, if any). */
   loadStems: (separationId: string | null) => Promise<void>;
   clearStems: () => void;
   setListen: (mode: ListenMode) => void;
-  toggleStem: (name: string) => void;
-  soloStem: (name: string) => void;
+  setChannelGain: (name: string, gainDb: number) => void;
+  setChannelPan: (name: string, pan: number) => void;
+  toggleMute: (name: string) => void;
+  toggleSolo: (name: string) => void;
+  resetChannel: (name: string) => void;
+  resetMix: () => Promise<void>;
+  /** Sends pending mixer edits now (before closing or switching projects). */
+  flushMix: () => Promise<void>;
   reset: () => void;
   setSelection: (selection: LoopRegion | null) => void;
   toggleLoop: () => void;
@@ -67,8 +86,13 @@ const NO_STEMS = {
   stemsError: null,
   stemPeaks: {},
   listen: "original" as ListenMode,
-  stemOn: {},
+  mix: {} as Record<string, ChannelMix>,
 };
+
+// Pending mixer edits per track id. Track ids are unique, so a flush after switching projects
+// still lands on the right rows.
+const pendingMix = new Map<string, ReturnType<typeof mixPatch>>();
+let mixTimer: ReturnType<typeof setTimeout> | null = null;
 
 export const useStudioStore = create<StudioState>((set, get) => {
   async function markerAction(action: () => Promise<unknown>) {
@@ -83,9 +107,37 @@ export const useStudioStore = create<StudioState>((set, get) => {
   }
 
   function applyLevels() {
-    const { separation, listen, stemOn } = get();
+    const { separation, listen, mix } = get();
     const names = separation?.stems.map((s) => s.stem_name ?? "") ?? [];
-    audioEngine.setLayerLevels(layerLevels(separation ? listen : "original", names, stemOn, separation?.output_gain ?? 1));
+    audioEngine.setLayerLevels(layerGains(separation ? listen : "original", names, mix, separation?.output_gain ?? 1));
+    audioEngine.setLayerPans(layerPans(names, mix));
+  }
+
+  async function flushMix() {
+    if (mixTimer) clearTimeout(mixTimer);
+    mixTimer = null;
+    const batch = [...pendingMix];
+    pendingMix.clear();
+    const results = await Promise.allSettled(batch.map(([trackId, patch]) => api.updateTrackMix(trackId, patch)));
+    const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+    if (failed) set({ error: `Não foi possível salvar o mixer: ${errorMessage(failed.reason)}` });
+  }
+
+  /** Applies a channel change to the audio now and schedules saving it. */
+  function editChannel(name: string, change: (current: ChannelMix) => ChannelMix) {
+    const { separation, mix } = get();
+    const track = separation?.stems.find((s) => s.stem_name === name);
+    if (!track) return;
+    const before = mix[name] ?? NEUTRAL_MIX;
+    const after = change(before);
+    // Touching the mixer while listening to the original switches to the stems, so it is heard.
+    set({ mix: { ...mix, [name]: after }, listen: "stems" });
+    applyLevels();
+    const patch = mixPatch(before, after);
+    if (Object.keys(patch).length === 0) return;
+    pendingMix.set(track.id, { ...pendingMix.get(track.id), ...patch });
+    if (mixTimer) clearTimeout(mixTimer);
+    mixTimer = setTimeout(() => void flushMix(), MIX_SAVE_DELAY_MS);
   }
 
   return {
@@ -104,6 +156,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
     open: async (projectId) => {
       const generation = ++openGeneration;
       const stale = () => generation !== openGeneration;
+      void flushMix();
       audioEngine.unload();
       set({
         status: "loading",
@@ -150,6 +203,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
 
     reset: () => {
       openGeneration += 1;
+      void flushMix();
       audioEngine.unload();
       stemsGeneration += 1;
       set({ status: "empty", project: null, track: null, peaks: null, markers: [], selection: null, loopOn: false, ...NO_STEMS });
@@ -160,6 +214,8 @@ export const useStudioStore = create<StudioState>((set, get) => {
       if (!project || !audioEngine.loaded) return;
       const generation = ++stemsGeneration;
       const stale = () => generation !== stemsGeneration || get().project?.id !== project.id;
+      await flushMix(); // the list below must already carry the latest saved mix
+      if (stale()) return;
       try {
         const dataDir = useEngineStore.getState().status?.data_dir;
         if (!dataDir) throw new Error("Motor indisponível: pasta de dados desconhecida.");
@@ -185,7 +241,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
           separation,
           stemsStatus: "ready",
           stemPeaks: Object.fromEntries(peaks),
-          stemOn: Object.fromEntries(stems.map((s) => [s.stem_name as string, true])),
+          mix: Object.fromEntries(stems.map((s) => [s.stem_name as string, mixFromTrack(s)])),
           listen: "stems",
         });
         applyLevels();
@@ -206,20 +262,28 @@ export const useStudioStore = create<StudioState>((set, get) => {
       applyLevels();
     },
 
-    toggleStem: (name) => {
-      set((s) => ({ stemOn: { ...s.stemOn, [name]: s.stemOn[name] === false }, listen: "stems" }));
+    setChannelGain: (name, gainDb) => editChannel(name, (c) => ({ ...c, gainDb: snapDb(gainDb) })),
+    setChannelPan: (name, pan) =>
+      editChannel(name, (c) => ({ ...c, pan: Number.isFinite(pan) ? Math.round(Math.min(Math.max(pan, -1), 1) * 100) / 100 : 0 })),
+    toggleMute: (name) => editChannel(name, (c) => ({ ...c, muted: !c.muted })),
+    toggleSolo: (name) => editChannel(name, (c) => ({ ...c, soloed: !c.soloed })),
+    resetChannel: (name) => editChannel(name, () => ({ ...NEUTRAL_MIX })),
+
+    resetMix: async () => {
+      const { separation } = get();
+      if (!separation) return;
+      for (const stem of separation.stems) pendingMix.delete(stem.id);
+      set({ mix: Object.fromEntries(separation.stems.map((s) => [s.stem_name ?? "", { ...NEUTRAL_MIX }])) });
       applyLevels();
+      try {
+        const saved = await api.resetMix(separation.id);
+        if (get().separation?.id === saved.id) set({ separation: saved });
+      } catch (error) {
+        set({ error: `Não foi possível salvar o mixer: ${errorMessage(error)}` });
+      }
     },
 
-    soloStem: (name) => {
-      const { separation, stemOn, listen } = get();
-      if (!separation) return;
-      const names = separation.stems.map((s) => s.stem_name ?? "");
-      const alreadySolo = listen === "stems" && names.every((n) => (n === name) === (stemOn[n] !== false));
-      // Solo again on the soloed stem turns every stem back on.
-      set({ stemOn: Object.fromEntries(names.map((n) => [n, alreadySolo || n === name])), listen: "stems" });
-      applyLevels();
-    },
+    flushMix,
 
     setSelection: (selection) => {
       set({ selection });

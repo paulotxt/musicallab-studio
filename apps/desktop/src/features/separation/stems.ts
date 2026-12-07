@@ -23,19 +23,3 @@ export function deviceLabel(device: string): string {
   if (device === "cache") return "cache";
   return device;
 }
-
-/**
- * Gain per layer for a listening mode. "original": only the song. "stems": the enabled stems,
- * each multiplied by 1/outputGain to undo the anti-clipping scale applied to the files.
- */
-export function layerLevels(
-  mode: "original" | "stems",
-  stems: string[],
-  enabled: Record<string, boolean>,
-  outputGain: number,
-): Record<string, number> {
-  const stemLevel = outputGain > 0 ? 1 / outputGain : 1;
-  const levels: Record<string, number> = { original: mode === "original" ? 1 : 0 };
-  for (const stem of stems) levels[stem] = mode === "stems" && enabled[stem] !== false ? stemLevel : 0;
-  return levels;
-}

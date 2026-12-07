@@ -61,16 +61,26 @@ export function actionForKey(event: Pick<KeyboardEvent, "key" | "shiftKey" | "ct
   }
 }
 
-function isTyping(target: EventTarget | null): boolean {
+/** Keys a focused slider (fader, pan, volume, zoom) uses itself. */
+const SLIDER_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
+
+/**
+ * Whether the focused element keeps the key. Text fields keep every key. A slider keeps only its
+ * own navigation keys, so Space/L/M/Esc/zoom still work right after touching a fader — and the
+ * arrows/Home/End move the slider instead of seeking (which would restart the audio sources).
+ */
+export function focusKeepsKey(target: EventTarget | null, key: string): boolean {
   if (!(target instanceof HTMLElement)) return false;
-  return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
+  if (target.isContentEditable || target.tagName === "TEXTAREA" || target.tagName === "SELECT") return true;
+  if (target instanceof HTMLInputElement) return target.type === "range" ? SLIDER_KEYS.has(key) : true;
+  return false;
 }
 
 export function useStudioShortcuts(enabled: boolean): void {
   useEffect(() => {
     if (!enabled) return;
     const onKey = (event: KeyboardEvent) => {
-      if (isTyping(event.target) || document.querySelector("[role=dialog]")) return;
+      if (focusKeepsKey(event.target, event.key) || document.querySelector("[role=dialog]")) return;
       const action = actionForKey(event);
       if (!action) return;
       event.preventDefault(); // also stops Space from "clicking" a focused button

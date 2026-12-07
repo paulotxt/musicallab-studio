@@ -1,6 +1,6 @@
 {
   "manifest_version": 1,
-  "allowed_hosts": ["dl.fbaipublicfiles.com"],
+  "allowed_hosts": ["dl.fbaipublicfiles.com", "huggingface.co", ".hf.co"],
   "models": [
     {
       "id": "htdemucs",
@@ -78,6 +78,33 @@
           "url": "https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/5c90dfd2-34c22ccb.th",
           "size": 54996327,
           "sha256": "34c22ccb381c6f9fdbf324f04e1e2fe21aaaf293f5ded163a162697ff9a02ddd"
+        }
+      ],
+      "weights": null
+    },
+    {
+      "id": "vocals_refined",
+      "family": "roformer",
+      "pipeline": "vocals_refined",
+      "name": "Voz refinada (Mel-Band RoFormer + HT Demucs)",
+      "description": "Voz separada por um modelo especialista em voz (Mel-Band RoFormer), com menos vazamento de instrumentos. Bateria, baixo e outros vêm do HT Demucs aplicado ao instrumental. Mais lento que o HT Demucs.",
+      "version": "kj-1",
+      "license": "Pesos: MIT conforme o model card do Hugging Face (KimberleyJSN/melbandroformer); arquitetura: MIT (ZFTurbo, lucidrains); HT Demucs: MIT",
+      "recommended": false,
+      "sources": ["drums", "bass", "other", "vocals"],
+      "files": [
+        {
+          "name": "MelBandRoformer.ckpt",
+          "url": "https://huggingface.co/KimberleyJSN/melbandroformer/resolve/main/MelBandRoformer.ckpt",
+          "size": 913106900,
+          "sha256": "87201f4d31afb5bc79993230fc49446918425574db48c01c405e44f365c7559e"
+        },
+        {
+          "name": "955717e8-8726e21a.th",
+          "family": "demucs",
+          "url": "https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/955717e8-8726e21a.th",
+          "size": 84141911,
+          "sha256": "8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4"
         }
       ],
       "weights": null

@@ -36,10 +36,12 @@ SOURCES = ("drums", "bass", "other", "vocals")
 # -- manifest ------------------------------------------------------------------------------
 def test_manifest_pins_every_file() -> None:
     m = catalog.manifest()
-    assert set(m.models) == {"htdemucs", "htdemucs_ft", "htdemucs_6s"}
+    assert set(m.models) == {"htdemucs", "htdemucs_ft", "htdemucs_6s", "vocals_refined"}
     for spec in m.models.values():
         assert spec.files
         for f in spec.files:
+            if f.name == "MelBandRoformer.ckpt":  # see test_roformer.py
+                continue
             assert f.url.startswith("https://dl.fbaipublicfiles.com/")
             assert f.url.endswith("/" + f.name)
             # Demucs names files <signature>-<first 8 hex of the SHA-256>.th
@@ -542,3 +544,40 @@ def test_real_htdemucs_separates(tmp_path: Path) -> None:
     assert seen and np.isfinite(out).all()
     residual = np.sqrt(((out.sum(0) - mix) ** 2).mean()) / np.sqrt((mix**2).mean())
     assert residual < 0.2
+
+
+# -- mixer channel state (Phase 04) ----------------------------------------------------------
+def test_stem_mix_is_saved_validated_and_reset(
+    fake_model: dict[str, Any], tmp_path: Path, app: FastAPI, client: TestClient
+) -> None:
+    source = _tone(tmp_path / "song.flac")
+    project, _ = _import_new(app, client, source)
+    assert _separate(app, client, project["id"])["status"] == "completed"
+    [sep] = client.get(f"/api/v1/projects/{project['id']}/separations").json()
+    first, second = sep["stems"][0], sep["stems"][1]
+    assert all((s["gain_db"], s["pan"], s["muted"], s["soloed"]) == (0.0, 0.0, False, False) for s in sep["stems"])
+
+    response = client.patch(f"/api/v1/tracks/{first['id']}/mix", json={"gain_db": -12.5, "pan": -0.4})
+    assert response.status_code == 200
+    assert (response.json()["gain_db"], response.json()["pan"], response.json()["muted"]) == (-12.5, -0.4, False)
+    assert client.patch(f"/api/v1/tracks/{second['id']}/mix", json={"muted": True, "soloed": True}).status_code == 200
+
+    for bad in ({"gain_db": 6.1}, {"gain_db": -60.5}, {"pan": 1.2}, {"pan": "NaN"}, {"volume": 1}, {"gain_db": "Infinity"}):
+        assert client.patch(f"/api/v1/tracks/{first['id']}/mix", json=bad).status_code == 422, bad
+    assert client.patch("/api/v1/tracks/missing/mix", json={"pan": 0}).status_code == 404
+
+    [saved] = client.get(f"/api/v1/projects/{project['id']}/separations").json()
+    by_id = {s["id"]: s for s in saved["stems"]}
+    assert (by_id[first["id"]]["gain_db"], by_id[first["id"]]["pan"]) == (-12.5, -0.4)
+    assert (by_id[second["id"]]["muted"], by_id[second["id"]]["soloed"]) == (True, True)
+
+    # Another project with the same song reuses the stems (cache), not the mix.
+    other, _ = _import_new(app, client, source)
+    assert _separate(app, client, other["id"])["status"] == "completed"
+    [copied] = client.get(f"/api/v1/projects/{other['id']}/separations").json()
+    assert all((s["gain_db"], s["muted"], s["soloed"]) == (0.0, False, False) for s in copied["stems"])
+
+    reset = client.post(f"/api/v1/separations/{sep['id']}/mix/reset")
+    assert reset.status_code == 200
+    assert all((s["gain_db"], s["pan"], s["muted"], s["soloed"]) == (0.0, 0.0, False, False) for s in reset.json()["stems"])
+    assert client.post("/api/v1/separations/missing/mix/reset").status_code == 404

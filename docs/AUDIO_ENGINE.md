@@ -1,6 +1,6 @@
 # Audio Engine
 
-Estado: **Fases 02 e 03 implementadas** (reprodução de uma música, seek, loop de trecho, volume/mute, waveform, timeline com zoom, marcadores; F03: stems como camadas sincronizadas, escuta Original / Stems, liga/desliga e solo por stem). Mixer completo (volume, pan, medidores por canal — F04), velocidade/tom, metrônomo e count-in (F05) ainda **não implementados**.
+Estado: **Fases 02, 03 e 04 implementadas** (reprodução de uma música, seek, loop de trecho, volume/mute, waveform, timeline com zoom, marcadores; F03: stems como camadas sincronizadas, escuta Original / Stems; F04: mixer com volume, pan, mudo e solo por canal, master, reset, medidores L/R e indicador de clipping). Velocidade/tom, metrônomo e count-in (F05) ainda **não implementados**.
 
 ## Divisão de responsabilidades
 
@@ -39,12 +39,39 @@ camada "vocals"…  ─ AudioBufferSourceNode → GainNode ┘
 
 - `AudioEngine.load` cria a camada `original`; `loadStems([{name, encoded}])` decodifica todos os stems e os adiciona como camadas silenciosas (se estiver tocando, todas as fontes recomeçam juntas na posição atual); `unloadStems` remove.
 - Cada play/seek/loop cria **uma fonte por camada, todas com o mesmo `when` e o mesmo offset**, então ficam alinhadas na mesma amostra. Escolher o que se ouve só muda ganhos (`setLayerLevels`), com rampa de 5 ms; nenhuma fonte é recriada.
-- Modos (`features/separation/stems.ts`, `layerLevels`): **Original** (só a música) e **Stems** (os stems ligados, cada um com ganho `1/output_gain` para desfazer a escala anti-clipping dos arquivos). Solo = só um stem ligado; solo de novo religa todos.
-- Verificado no app real com MP3: os stems decodificados pelo WebView têm exatamente o número de amostras do original e a correlação cruzada entre a soma dos stems e o original dá atraso **0 amostra** (a diferença de atraso do decoder MP3 entre o WebView e o FFmpeg, considerada um risco, não apareceu).
+- Modos: **Original** (só a música) e **Stems** (os canais do mixer, F04). Na F03 o solo era exclusivo; na F04 virou solo-in-place com vários solos (abaixo).
+- Verificado no app real com MP3: os stems decodificados pelo WebView têm o número de amostras do original (±1) e a correlação cruzada entre a soma dos stems e o original dá atraso **0 amostra** (a diferença de atraso do decoder MP3 entre o WebView e o FFmpeg, considerada um risco, não apareceu).
+
+## Mixer (Fase 04, ADR-015)
+
+```
+camada X ─ AudioBufferSourceNode → GainNode (fader × mudo/solo × 1/output_gain) → StereoPannerNode ┬→ GainNode master ┬→ destination
+                                                                                                   └→ ChannelSplitter → 2 × AnalyserNode (medidor L/R do canal)
+                                                                                     master ───────────────────────────┴→ ChannelSplitter → 2 × AnalyserNode (medidor master)
+```
+
+- Toda mudança do mixer é rampa de `AudioParam` (constante de tempo de 5 ms): nenhuma fonte é parada ou recriada, então a sincronia não muda. Verificado no app real: a âncora do trecho de reprodução (`anchorClock`) fica igual durante todas as operações.
+- **Ganho do canal** (`features/mixer/mix.ts`, funções puras com testes): `dbToGain(fader) / output_gain` se o canal é ouvido, senão 0. O fader vai de −∞ (−60 dB) a +6 dB, em passos de 0,5 dB; 0 dB em todos os canais soma de volta o original. Fader no teclado: setas (0,5 dB), Page Up/Down, Home/End; duplo clique volta a 0 dB.
+- **Mudo e solo**: solo-in-place, vários solos ao mesmo tempo; com algum solo ativo só os canais em solo tocam; **mudo sempre vence**, também sobre o solo (um canal em solo e mudo fica mudo e continua silenciando os demais).
+- **Pan**: `StereoPannerNode` (−1 a 1, em %). Com entrada estéreo ele funciona como balanço (em L100 o canal direito vai para o esquerdo e a saída direita fica em silêncio).
+- **Master**: é o volume do app (o mesmo da barra de transporte, 0–1 linear), mostrado em dB de −∞ a 0 dB. Um controle só, duas vistas.
+- **Modo Original**: os canais ficam em silêncio e a música toca a 1. Mexer em qualquer canal volta para o modo Stems, para a mudança ser ouvida.
+- **Medidores**: pós-fader e pós-pan, pico por canal L/R da última janela do `AnalyserNode` (2048 amostras ≈ 43 ms), escala −60 a +6 dBFS, verde abaixo de −6, âmbar até 0 e vermelho acima; o valor mostrado cai a 24 dB/s. Um laço único de `requestAnimationFrame` (`features/mixer/meters.ts`) lê os analisadores e pinta canvases direto, fora do React e do Zustand. Esse laço só desenha; nenhum tempo de áudio depende dele.
+- **Clipping**: pico acima de 1,0 (0 dBFS) acende o indicador do canal ou do master, que **fica aceso** até ser clicado ou o mixer ser resetado. Depois de limpar, a detecção espera 80 ms, para o histórico do analisador não reacender o indicador.
+- **Persistência**: cada stem guarda `gain_db`, `pan`, `muted` e `soloed` na própria linha de `tracks` (migração 0004). As edições são enviadas 300 ms depois da última mudança (`PATCH /tracks/{id}/mix`); ao fechar ou trocar de projeto o envio é imediato. "Resetar mixer" é uma transação só (`POST /separations/{id}/mix/reset`). Os stems copiados do cache para outro projeto começam neutros.
 
 ## Waveform e timeline (ADR-011)
 
 O motor Python gera picos min/max a 200 picos/s a partir de uma decodificação em streaming do FFmpeg (mono, 24 kHz, float32, memória constante) e grava `projects/<id>/peaks/<track>.json`. O WaveSurfer 8 recebe os picos prontos (não decodifica o áudio) e desenha forma de onda, régua de tempo (plugin Timeline), seleção de trecho e marcadores (plugin Regions). Ele não toca áudio: recebe um `EngineMediaAdapter` no lugar do elemento de mídia, que repassa play/pause/seek/volume ao `AudioEngine` e emite os eventos que o WaveSurfer espera. Zoom: nível 0 = música inteira na largura da tela; cada nível multiplica os pixels por segundo por 1,6 (até 10 níveis).
+
+### Faixas de stems na tela (Fase 04)
+
+Com uma separação carregada, cada stem aparece como uma faixa própria, logo abaixo da forma de onda principal, no mesmo eixo de tempo (multipista).
+- **Mesma janela de tempo**: o `Waveform` publica `{scrollPx, pxPerSec}` do WaveSurfer em `features/studio/waveView.ts`. Cada faixa (`StemLanes.tsx`) tem um canvas e um laço de `requestAnimationFrame` que só redesenha quando muda a vista, a posição, a seleção, os marcadores ou o mix. Assim as faixas seguem zoom e rolagem da principal.
+- **Desenho** (`laneDraw.ts`, funções puras com testes): picos da própria camada (os mesmos JSON de picos do motor), altura escalada pelo ganho do canal, parte já tocada mais forte, seleção, marcadores e cursor de reprodução. Canal sem som aparece apagado ("sem som").
+- **Clique** numa faixa vai para `(scrollPx + x) / pxPerSec`, como na forma de onda principal.
+- **Cabeçalho** com M, S e volume: usa o mesmo estado do mixer (mesmas ações e o mesmo salvamento), com rótulos próprios ("Mudo da faixa X", "Solo da faixa X", "Volume da faixa X").
+- As faixas só desenham. O áudio continua no `AudioEngine`, e nada nas faixas reinicia fontes.
 
 ## Formatos e cópia de reprodução
 
@@ -52,4 +79,10 @@ Entrada: MP3, WAV, FLAC, M4A, AAC, OGG, validados contra os demuxers/decoders ef
 
 ## Memória
 
-O áudio é decodificado inteiro para um `AudioBuffer` float32 (na taxa do `AudioContext`, 48 kHz nesta máquina): uma música estéreo de 5 min ocupa ~115 MB; com seis stems, ~800 MB. Aceitável com 32 GB. **Limitação conhecida:** arquivos muito longos (ex.: 2 h de WAV) ocupariam vários GB; decodificação sob demanda fica para avaliação na F04, quando os stems multiplicam o consumo.
+O áudio é decodificado inteiro para um `AudioBuffer` float32 na taxa do `AudioContext` (48 kHz nesta máquina): **23 MB por minuto por camada estéreo**.
+
+Avaliação da F04 (2026-12-07), medida no app real:
+- "Laços" (4:09), original e 4 stems: 457 MB de PCM decodificado. No processo do WebView2, a memória privada subiu de 706 para 777 MB nessa medição e de 256 para 941 MB na primeira. O valor de processo varia com o que o coletor de lixo já liberou; o PCM é o número exato.
+- Pior caso permitido hoje (30 min, limite da separação; original e 6 stems = 7 camadas): 30 × 23 × 7 ≈ **4,8 GB**. Com 4 stems: ≈ 3,5 GB.
+
+Decisão: a decodificação sob demanda **fica para a F05**, com estes números como requisito. Na F05 o `AudioBufferSourceNode` dá lugar a um processador de time-stretch em `AudioWorklet`, que já precisa ler o áudio em blocos. Fazer o streaming agora e refazê-lo na F05 seria trabalho dobrado. Até lá, músicas longas com 6 stems exigem muita RAM (a máquina de desenvolvimento tem 32 GB).

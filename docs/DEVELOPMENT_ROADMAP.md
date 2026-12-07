@@ -67,15 +67,91 @@ Limitações conhecidas da Fase 02:
 Limitações conhecidas da Fase 03:
 - Parâmetros fixos (`shifts=1`, `overlap=0.25`, segmento do modelo); perfis de recursos e escolha manual de dispositivo **não implementados**.
 - Uma separação por vez (fila de GPU); até 30 min de música por separação; os stems são decodificados inteiros na memória do WebView (~23 MB por minuto por stem a 48 kHz).
-- Studio: só Original / Stems com liga/desliga e solo. Volume e pan por stem, medidores e mixer completo ficam para a F04. A forma de onda principal continua sendo a do original.
+- Studio: só Original / Stems com liga/desliga e solo (o mixer veio na F04). A forma de onda principal continua sendo a do original.
 - Exportação de stems **não implementada** (F04/F05); os FLAC ficam em `projects/<id>/stems/`.
 - Licença dos pesos do Demucs: VERIFICAR antes da distribuição (F07).
 
-## Fase 04 — Mixer ⬜
+## Fase 04 — Mixer ✅ (2026-12-07)
 Canais com volume, pan, mute/solo múltiplos, master, reset, medidores e indicação de clipping.
+- [x] Motor: colunas `gain_db`, `pan`, `muted` e `soloed` em `tracks` (migração 0004, só `ADD COLUMN`, com CHECK de faixa); `PATCH /tracks/{id}/mix` e `POST /separations/{id}/mix/reset`; stems copiados do cache começam neutros.
+- [x] **Corrigido antes de chegar ao banco real** (ADR-016): a 1ª versão da 0004, em modo batch, recriava `tracks`. Numa **cópia** do banco real, isso apagou por cascata todas as separações e stems (95 → 19 faixas). O `upgrade_to_head` passou a migrar com as chaves estrangeiras desligadas e a conferir `foreign_key_check` antes do commit. A 0004 foi reescrita com `ADD COLUMN`. Na cópia: 20 projetos, 95 faixas e 16 separações preservados, integridade ok. O banco real (com backup antes) migrou igual.
+- [x] Testes do motor: 95 pytest (+1 opcional com pesos reais; 7 novos).
+- [x] UI: painel Mixer no Studio. Cada stem tem medidor L/R com indicador de clipping, fader vertical de −∞ a +6 dB (0,5 dB por tecla; duplo clique volta a 0 dB), pan, M, S e "restaurar". O master usa o volume do app, também na barra de transporte. Há o botão "Resetar mixer".
+- [x] Regras do mixer: vários solos; mudo vence o solo; mexer num canal no modo Original volta aos stems; o painel Stems passou a mostrar só o estado (os botões ficaram no mixer).
+- [x] Grafo: `GainNode → StereoPannerNode → master` por camada, com medidores por `ChannelSplitter` + `AnalyserNode`. As mudanças são rampas, sem recriar fontes. Os medidores rodam num laço de `requestAnimationFrame` fora do Zustand (ADR-015).
+- [x] Persistência: edições agrupadas por 300 ms e enviadas na hora ao fechar ou trocar de projeto.
+- [x] Typecheck limpo e 61 testes vitest (21 novos).
+- [x] Corrigido na revisão:
+  - Com um fader ou pan focado, os atalhos paravam (todo `input` contava como digitação). Agora um slider só segura as próprias teclas (setas, Home/End, PageUp/Down); Espaço, L, M, Esc e zoom funcionam. Verificado no app: Espaço toca e pausa com o fader focado, e a seta move o fader sem mexer na reprodução.
+  - Em 1366×768 e 1280×720, o topo da coluna podia ficar inalcançável (`justify-center-safe`), e o painel de marcadores era espremido até sumir (`*:shrink-0` na lateral). Os dois foram verificados por CDP com o viewport emulado.
+  - O executor de migrações só abre a janela sem FKs quando há migração pendente, então uma partida normal não faz a checagem. Confirmado que o executor antigo perde os dados no mesmo teste (1 faixa, 0 separações), ou seja, o teste protege.
+- [x] Critério de aceitação — "usuário controla instrumentos independentemente durante a reprodução" — executado no app real com **"Laços"** (pasta do usuário), em loop de 4 s na janela de voz mais forte, com cliques e teclas confiáveis: **36/36**.
+  - Mudo de um e de vários canais (medidor < 1e-4, os outros tocando).
+  - Solo Voz + Baixo (só os dois tocam). Mudo vence o solo.
+  - Fader −12 dB pelo teclado: medidor do canal × **0,2512** (esperado 0,2512); os outros canais não mudam (< 2 %).
+  - Pan L100: canal direito 0,000000.
+  - Master a 0 dB pelo teclado.
+  - Todos a +6 dB acendem e mantêm o clipping do master; o reset neutraliza os canais e apaga os indicadores.
+  - **Âncora da reprodução igual do começo ao fim (nenhuma fonte reiniciada)** e posição dentro do loop.
+  - Modo Original silencia os stems.
+  - O mix (−6 dB, L30, mudo, solo) volta ao fechar e reabrir o projeto; o reset também é salvo. Original intacto.
+  - Regressão: Fase 02 com 21/21 e Fase 03 com 21/21 (2 verificações puladas porque os stems vieram do cache).
+- [x] **Faixas de stems na tela** (pedido do usuário): cada stem vira uma faixa com forma de onda própria abaixo da principal, no mesmo eixo de tempo. As faixas seguem zoom e rolagem, aceitam clique para ir ao ponto e têm M, S e volume ligados ao mixer (AUDIO_ENGINE.md). Vitest: 65 testes (4 novos em `laneDraw.test.ts`). Na aceitação (seção 10, 7 verificações a mais):
+  - faixas alinhadas com a forma de onda (0 px de diferença em posição e largura);
+  - as 4 faixas desenhadas;
+  - clique leva a 62,366 s (esperado 62,366);
+  - no zoom 4 com rolagem, clique leva a 105,988 s (esperado 105,988);
+  - mudo pela faixa é o mesmo do mixer;
+  - volume pela faixa (−3 dB) é o mesmo do fader.
+  - Total **43/43** em 3 rodadas, uma delas depois de recarregar a página. A 1ª rodada, logo após o recarregamento automático por uma edição de `main.tsx`, deu 39/43. As falhas não foram registradas e não se repetiram.
+  - Regressão depois das faixas: Fase 02 com 21/21 e Fase 03 com 21/21.
+- [x] Memória avaliada (promessa da F02): 23 MB por minuto por camada; "Laços" com 4 stems dá 457 MB de PCM; o pior caso hoje (30 min, 6 stems) ≈ 4,8 GB. A decodificação sob demanda fica para a F05, junto com o time-stretch em `AudioWorklet` (AUDIO_ENGINE.md).
+- [ ] Audição pelo usuário: ouvir o mixer com uma música (e a separação da F03).
+
+Limitações conhecidas da Fase 04:
+- Um mix por separação; trocar de separação troca o mix. Não há mix do canal "original" (ele só toca no modo Original, a 0 dB).
+- Pan de stem estéreo é balanço (`StereoPannerNode`), não panorâmico com largura.
+- Sem automação, sem efeitos/EQ por canal e sem exportação da mixagem (exportação: F05+).
+- Músicas longas com 6 stems ocupam muita RAM no WebView até a F05 (acima).
+- Medidores de pico de amostra (não true-peak nem LUFS); o clipping do master é medido antes da conversão de saída do sistema.
+
+## Extra — Voz refinada ✅ (2026-12-07, pedido do usuário)
+Separação com voz de um modelo especialista: o Mel-Band RoFormer de Kimberley Jensen, escolhido pelo usuário depois da verificação de licenças (ADR-017).
+- [x] Motor:
+  - modelo `vocals_refined` no manifesto (913 MB do Hugging Face, SHA-256 fixado, arquivo do `htdemucs` reaproveitado);
+  - arquitetura copiada do ZFTurbo (MIT), só inferência, sem librosa;
+  - carregamento com `weights_only=True` e `strict=True`;
+  - trechos com progresso e cancelamento;
+  - "outros" = instrumental − bateria − baixo (soma exata);
+  - remover um modelo preserva arquivos usados por outro;
+  - hosts por sufixo (`.hf.co`).
+- [x] Testes do motor: 111 pytest + 2 opcionais com pesos reais (17 novos em `test_roformer.py`). Cobrem:
+  - banco mel;
+  - modelo pequeno com state dict estrito;
+  - contagem de parâmetros igual ao tamanho do arquivo;
+  - sobreposição de trechos reconstruindo a entrada em 5 tamanhos;
+  - cancelamento;
+  - soma exata;
+  - download que reaproveita o Demucs, e remoção que o preserva;
+  - job completo com fakes;
+  - falta de VRAM.
+- [x] Aceitação no app real (`tests/integration/vocals_refined_acceptance.py`) com **"Laços"**: **19/19**.
+  - O download pela tela levou 48 s, com progresso monotônico e sem baixar o Demucs de novo.
+  - A separação pelo botão levou 42,6 s na GPU: 65 trechos de voz e depois os segmentos do Demucs.
+  - Os 4 stems têm o comprimento do original (±1 amostra). O resíduo da soma é 0,0013 e a voz tem atraso 0 em relação ao `htdemucs`.
+  - **Vazamento na voz em trechos sem canto: −82,8 dB contra −55,6 dB do `htdemucs`.**
+  - O Studio carrega as 4 faixas. O original fica intacto.
+- [ ] Audição pelo usuário.
+
+Limitações:
+- Cerca de 3,4 vezes mais lento que o `htdemucs` (42,6 s contra 12,7 s em 4:09).
+- O motor mantém o RoFormer em RAM depois do 1º uso (cerca de 0,9 GB) até trocar de modelo.
+- Só a voz é refinada. Bateria, baixo e outros continuam com a qualidade do HT Demucs.
+- Licença dos pesos: só a etiqueta MIT do Hugging Face; o repositório de código da autora não declara licença (VERIFICAR antes da F07).
 
 ## Fase 05 — Ferramentas musicais ⬜
 Time-stretch e pitch-shift em tempo real (Signalsmith Stretch, após validar licença), BPM e batidas com correção manual, metrônomo no relógio de áudio, count-in.
+- Requisito herdado da F04: **decodificação sob demanda** junto com o `AudioWorklet` do time-stretch. Hoje o PCM ocupa 23 MB por minuto por camada; o pior caso permitido (30 min, original + 6 stems) é ≈ 4,8 GB.
 
 ## Fase 06 — Inteligência musical ⬜
 Acordes com timestamps e confiança, tonalidade, transposição de cifras, navegação, exportação de cifras, estrutura.

@@ -2,7 +2,7 @@
 
 Aplicativo desktop de estudo e processamento musical com IA local: separação de stems, mixer, velocidade e tonalidade, BPM, acordes, metrônomo e exportação, tudo no seu computador e sem enviar áudio para servidores.
 
-**Estado:** Fases 01 (Fundação), 02 (Importação e player) e 03 (Separação de stems) concluídas. Próxima: Fase 04 (Mixer). Veja `docs/DEVELOPMENT_ROADMAP.md`.
+**Estado:** Fases 01 (Fundação), 02 (Importação e player), 03 (Separação de stems) e 04 (Mixer) concluídas. Próxima: Fase 05 (Ferramentas musicais). Veja `docs/DEVELOPMENT_ROADMAP.md`.
 
 ## Estrutura
 

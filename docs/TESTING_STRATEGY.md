@@ -49,14 +49,52 @@
   - job ponta a ponta com modelo falso (stems = frações conhecidas do original): 4 FLAC com o mesmo número de amostras do original e soma igual ao original (erro < 1e-4); cache no mesmo projeto (200 sem job), reaproveitamento entre projetos (`device = cache`, mesmos hashes); exclusão; ganho anti-clipping registrado e reversível; original a 48 kHz gera stems a 48 kHz com o mesmo número de amostras (±1); falta de VRAM cai para CPU; cancelamento não deixa stems, staging nem linhas; pré-condições (sem música, modelo não instalado, id inválido) e chave de cache;
   - fila de GPU nunca roda dois jobs ao mesmo tempo;
   - opcional: `MLAB_TEST_MODELS_DIR` apontando para pesos reais roda o `htdemucs` de verdade (10 s, resíduo da soma < 0,2).
-- UI (Vitest): todas as camadas começam no mesmo `when`/offset; trocar o modo não recria fontes; adicionar stems tocando reinicia tudo junto; `layerLevels` (modos, toggles, `1/output_gain`).
-- **No app real** (`tests/integration/phase03_acceptance.py`, CDP com eventos confiáveis): baixa os três modelos pela tela (cancelamento de download incluído), separa pelo botão na GPU com progresso por segmento, confere o cache, cancela uma separação de 3 min no meio, separa em 6 stems e, no Studio, confere número de amostras, atraso 0 pela correlação cruzada, resíduo da soma, sinal saindo nos modos Stems / Solo / Original e posição avançando sem reinícios. `--song CAMINHO` usa uma música real.
+- UI (Vitest): todas as camadas começam no mesmo `when`/offset; trocar o modo não recria fontes; adicionar stems tocando reinicia tudo junto.
+- **No app real** (`tests/integration/phase03_acceptance.py`, CDP com eventos confiáveis): baixa os três modelos pela tela (cancelamento de download incluído), separa pelo botão na GPU com progresso por segmento, confere o cache, cancela uma separação de 3 min no meio, separa em 6 stems e, no Studio, confere número de amostras, atraso 0 pela correlação cruzada, resíduo da soma, sinal saindo nos modos Stems / Solo / Original e posição avançando sem reinícios. `--song CAMINHO` usa uma música real. A reprodução é medida na janela de 5 s com a voz mais forte, porque músicas reais podem começar em silêncio. Quando a música já foi separada em outro projeto, os stems vêm do cache, e as verificações de GPU e de segmentos aparecem como `[SKIP]`.
+
+## Fase 04 — o que é testado
+
+- Motor: migração 0004 sobre um banco 0003 com uma separação e seus stems (nada se perde, chaves religadas); o executor de migrações sobrevive a uma reconstrução forçada de `tracks` sem cascata (ADR-016); CHECK de `gain_db` e `pan` no banco; `PATCH /tracks/{id}/mix` (salva, valida faixa, NaN, infinito e campo desconhecido, 404), `POST /separations/{id}/mix/reset`, stems copiados do cache começam neutros.
+- Antes de rodar no app, a migração foi aplicada numa cópia do banco real (backup pela API de backup do SQLite) e as contagens de projetos, faixas, separações e marcadores foram comparadas.
+- UI (Vitest): `mix.ts` (dB ↔ ganho, grade de 0,5 dB, textos "−∞"/"L100", mudo, vários solos, mudo vence solo, compensação `1/output_gain`, pans, leitura de `Track` e patch só do que mudou); `meters.ts` (escala, queda); `AudioEngine` (ganho e pan por rampa sem recriar fontes nem mudar a âncora, pan limitado e NaN ignorado, leitura dos medidores por canal e do master).
+- O grafo de áudio **não** é testado com `OfflineAudioContext`: o Vitest roda em jsdom, sem Web Audio. Em vez disso, o grafo real é verificado no WebView2, medindo os próprios `AnalyserNode` do app.
+- **No app real** (`tests/integration/phase04_acceptance.py --song CAMINHO`): durante a reprodução de um loop de 4 s onde a voz é mais forte, com cliques e teclas confiáveis, confere:
+  - mudo de um canal e de vários;
+  - dois solos ao mesmo tempo, e mudo vencendo o solo;
+  - fader em −12 dB pelo teclado, que escala o medidor do canal por 0,251 (medido em uma volta inteira do loop) sem mudar os outros canais;
+  - pan L100 com o canal direito em silêncio;
+  - master a 0 dB;
+  - indicador de clipping aceso com todos os faders em +6 dB, e o reset limpando os canais e o indicador;
+  - a âncora da reprodução igual do começo ao fim, ou seja, nenhuma fonte reiniciada;
+  - o modo Original;
+  - o mix voltando ao fechar e reabrir o projeto, e o reset também salvo;
+  - as faixas de stems: alinhadas com a forma de onda, todas desenhadas, clique levando ao tempo certo (também com zoom e rolagem), e mudo e volume pela faixa iguais aos do mixer.
+- UI (Vitest) das faixas: `laneDraw.ts` (tempo ↔ pixel com rolagem, pico por coluna, cena com ganho, tocado e cursor).
+- Regressão: as aceitações das Fases 02 e 03 rodam de novo, porque o mixer muda o grafo e o DOM do Studio.
+
+## Voz refinada (ADR-017) — o que é testado
+
+- Motor (`tests/test_roformer.py`):
+  - **manifesto:** entrada fixada, arquivo compartilhado com o `htdemucs`, pipeline desconhecido, pasta inválida, hosts por sufixo (`evilhf.co` e `hf.co.evil.com` recusados);
+  - **banco mel:** bandas contíguas e cobrindo tudo, área Slaney;
+  - **modelo pequeno:** state dict estrito; outra divisão em bandas não carrega;
+  - **arquitetura real:** contagem de parâmetros × 4 bytes igual ao tamanho do arquivo de 913 MB;
+  - **trechos:** com um modelo identidade, a saída é igual à entrada em 5 tamanhos (mais curto que um trecho, borda, vários trechos); progresso 1..N; cancelamento entre trechos;
+  - **soma:** `refine_stems` soma de volta ao mix;
+  - **com fakes:** download que reaproveita o Demucs e remoção que o preserva; job completo com 4 stems que somam o original; parâmetros e chave de cache próprios; falta de VRAM refaz as duas etapas na CPU.
+  - Opcional com pesos reais (`MLAB_TEST_MODELS_DIR` contendo `MelBandRoformer.ckpt`): carregamento estrito e separação de 10 s.
+- No app real (`tests/integration/vocals_refined_acceptance.py --song CAMINHO`):
+  - download pela tela com tamanho e SHA-256 conferidos, Demucs não baixado de novo, sem `.part`;
+  - separação pelo seletor e botão, com rótulos "voz" e "instrumentos" e progresso monotônico na GPU;
+  - mesmo comprimento do original, resíduo da soma, atraso 0 em relação à voz do `htdemucs`;
+  - vazamento comparado nos quadros sem voz (informativo);
+  - Studio com as 4 faixas e original intacto.
+- Regressão: as aceitações das Fases 03 e 04. A da F03 agora procura os 3 cartões Demucs, e não "exatamente 3 cartões".
 
 ## Fases seguintes
 
 | Recurso | Teste |
 |---|---|
-| Mute/solo/volume (mixer F04) | Testes do grafo Web Audio com `OfflineAudioContext` |
 | Velocidade/tom | Duração esperada após stretch; pitch medido por autocorrelação |
 | BPM/acordes | Sinais sintéticos com BPM e progressão conhecidos |
 | Exportação | ffprobe do arquivo exportado: formato, taxa, canais, duração |

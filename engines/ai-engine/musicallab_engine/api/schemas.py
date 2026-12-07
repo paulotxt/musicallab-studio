@@ -7,6 +7,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from musicallab_engine.db.models import MIX_MAX_DB, MIX_MIN_DB
+
 SETTING_KEY_PATTERN = r"^[a-z0-9_.-]{1,64}$"
 
 
@@ -84,6 +86,10 @@ class TrackOut(BaseModel):
     duration_s: float | None
     size_bytes: int | None
     sha256: str | None
+    gain_db: float
+    pan: float
+    muted: bool
+    soloed: bool
     created_at: datetime
 
 
@@ -107,6 +113,17 @@ class MarkerCreate(BaseModel):
         if any(ord(ch) < 32 for ch in value):
             raise ValueError("label must not contain control characters")
         return value
+
+
+class MixIn(BaseModel):
+    """Partial update of one mixer channel. gain_db = MIX_MIN_DB means silence (−∞)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    gain_db: float | None = Field(default=None, ge=MIX_MIN_DB, le=MIX_MAX_DB, allow_inf_nan=False)
+    pan: float | None = Field(default=None, ge=-1, le=1, allow_inf_nan=False)
+    muted: bool | None = None
+    soloed: bool | None = None
 
 
 class MarkerUpdate(BaseModel):

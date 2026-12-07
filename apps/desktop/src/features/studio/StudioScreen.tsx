@@ -11,8 +11,10 @@ import { useProjectsStore } from "../../stores/projectsStore";
 import { useSeparationStore } from "../../stores/separationStore";
 import { useStudioStore } from "../../stores/studioStore";
 import { ImportButton } from "../import/ImportControls";
+import { MixerPanel } from "../mixer/MixerPanel";
 import { MarkersPanel } from "./MarkersPanel";
 import { SHORTCUTS, useStudioShortcuts } from "./shortcuts";
+import { StemLanes } from "./StemLanes";
 import { StemsPanel } from "./StemsPanel";
 import { TransportBar } from "./TransportBar";
 import { Waveform } from "./Waveform";
@@ -110,6 +112,7 @@ export function StudioScreen() {
         <div className="ml-auto">
           <Button compact variant="ghost" icon={<X size={13} />} onClick={() => {
             audioEngine.pause();
+            void useStudioStore.getState().flushMix();
             closeProject();
           }}>
             Fechar
@@ -118,7 +121,8 @@ export function StudioScreen() {
       </header>
 
       <div className="flex min-h-0 flex-1">
-        <section className="flex min-w-0 flex-1 flex-col justify-center gap-3 p-4">
+        {/* safe centering: when the mixer makes the column taller than the window, nothing overflows upward out of reach */}
+        <section className="flex min-w-0 flex-1 flex-col justify-center-safe gap-3 overflow-y-auto p-4">
           {status === "loading" && (
             <div className="flex items-center justify-center gap-2 text-sm text-text-muted">
               <LoaderCircle size={16} className="animate-spin" /> {loadingLabel}…
@@ -134,6 +138,7 @@ export function StudioScreen() {
           {status === "ready" && (
             <div className="rounded-md border border-border bg-surface p-2">
               <Waveform />
+              <StemLanes />
             </div>
           )}
           {status === "ready" && error && <p className="text-xs text-danger">{error}</p>}
@@ -142,8 +147,10 @@ export function StudioScreen() {
               Clique para posicionar · arraste para selecionar um trecho (loop) · arraste um marcador para movê-lo.
             </p>
           )}
+          {status === "ready" && <MixerPanel />}
         </section>
-        <aside className="flex w-72 shrink-0 flex-col gap-4 overflow-y-auto border-l border-border py-3">
+        {/* *:shrink-0: in short windows the panels scroll instead of being squeezed to nothing */}
+        <aside className="flex w-72 shrink-0 flex-col gap-4 overflow-y-auto border-l border-border py-3 *:shrink-0">
           {status === "ready" && <StemsPanel />}
           <MarkersPanel />
           <div>

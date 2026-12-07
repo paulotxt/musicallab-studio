@@ -1,5 +1,6 @@
 // Playback engine. One AudioContext and a master GainNode for volume/mute. Each loaded layer
-// (the original song, then optionally one per stem, Phase 03) has its own AudioBuffer and GainNode.
+// (the original song, then optionally one per stem, Phase 03) has its own AudioBuffer, GainNode,
+// StereoPannerNode and level meter (Phase 04 mixer).
 // Every play segment starts one AudioBufferSourceNode per layer with the SAME `when` and offset,
 // so the layers stay sample-aligned; switching what is heard only changes layer gains, never
 // restarts sources. The audio clock (AudioContext.currentTime) is the only time source; the UI
@@ -22,18 +23,41 @@ type Listener = () => void;
 
 export const ORIGINAL_LAYER = "original";
 
+export const MASTER_METER = "master";
+
+/** Peak of the last ~43 ms per output channel, linear (1.0 = 0 dBFS). */
+export interface MeterReading {
+  left: number;
+  right: number;
+}
+
+/** Post-fader, post-pan level tap: a splitter feeding one AnalyserNode per stereo channel. */
+interface Meter {
+  splitter: ChannelSplitterNode;
+  analysers: [AnalyserNode, AnalyserNode];
+  data: Float32Array<ArrayBuffer>;
+}
+
+// Graph per layer: source → gain (fader × mute/solo × compensation) → panner → master,
+// with the panner also feeding the layer's meter. Master → destination, plus the master meter.
 interface Layer {
   buffer: AudioBuffer;
   gain: GainNode;
+  panner: StereoPannerNode;
+  meter: Meter;
   /** Target gain (0 = silent). */
   level: number;
+  /** −1 (left) … 1 (right). */
+  pan: number;
   source: AudioBufferSourceNode | null;
 }
+
+const METER_FFT = 2048;
 
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
-  private analyser: AnalyserNode | null = null;
+  private masterMeter: Meter | null = null;
   private layers = new Map<string, Layer>();
   private playingSources = false;
   private state: TransportState = initialState(0);
@@ -63,6 +87,7 @@ export class AudioEngine {
       this.ctx = new AudioContext({ latencyHint: "interactive" });
       this.master = this.ctx.createGain();
       this.master.connect(this.ctx.destination);
+      this.masterMeter = this.makeMeter(this.master);
       this.applyGain();
     }
     return this.ctx;
@@ -117,12 +142,42 @@ export class AudioEngine {
     }
   }
 
+  /** Sets the pan (−1 left … 1 right) of each named layer; layers not listed keep theirs. */
+  setLayerPans(pans: Record<string, number>): void {
+    for (const [name, pan] of Object.entries(pans)) {
+      const layer = this.layers.get(name);
+      if (!layer || !Number.isFinite(pan)) continue;
+      layer.pan = Math.min(Math.max(pan, -1), 1);
+      if (this.ctx) layer.panner.pan.setTargetAtTime(layer.pan, this.ctx.currentTime, 0.005);
+    }
+  }
+
   get layerNames(): string[] {
     return [...this.layers.keys()];
   }
 
   layerLevel(name: string): number | null {
     return this.layers.get(name)?.level ?? null;
+  }
+
+  layerPan(name: string): number | null {
+    return this.layers.get(name)?.pan ?? null;
+  }
+
+  /**
+   * Current peak per channel of a layer (post-fader, post-pan) or of the master (`MASTER_METER`,
+   * after the master volume). Read by the meters on each animation frame; null if unknown.
+   */
+  meter(name: string): MeterReading | null {
+    const meter = name === MASTER_METER ? this.masterMeter : this.layers.get(name)?.meter;
+    if (!meter) return null;
+    const [left, right] = meter.analysers.map((analyser) => {
+      analyser.getFloatTimeDomainData(meter.data);
+      let peak = 0;
+      for (const s of meter.data) peak = Math.max(peak, Math.abs(s));
+      return peak;
+    }) as [number, number];
+    return { left, right };
   }
 
   /** Decoded buffer of a layer (in-app verification: alignment/sum checks). */
@@ -133,7 +188,7 @@ export class AudioEngine {
   unload(): void {
     this.stopSources();
     this.stopTicker();
-    for (const layer of this.layers.values()) layer.gain.disconnect();
+    for (const layer of this.layers.values()) this.disconnectLayer(layer);
     this.layers.clear();
     this.state = initialState(0);
   }
@@ -144,7 +199,7 @@ export class AudioEngine {
     const ctx = this.ctx;
     this.ctx = null;
     this.master = null;
-    this.analyser = null;
+    this.masterMeter = null;
     if (ctx && ctx.state !== "closed") await ctx.close();
   }
 
@@ -172,6 +227,10 @@ export class AudioEngine {
   }
   get sampleRate(): number | null {
     return this.layers.get(ORIGINAL_LAYER)?.buffer.sampleRate ?? null;
+  }
+  /** Audio-clock time at which the current play segment started (changes only when sources restart). */
+  get anchorClock(): number {
+    return this.state.anchorClock;
   }
 
   // -- transport ----------------------------------------------------------------------------
@@ -264,22 +323,10 @@ export class AudioEngine {
     this.emit("volume");
   }
 
-  /**
-   * Peak level (0–1) of the master output right now, measured with an AnalyserNode after the
-   * gain stage. Used by in-app verification; level meters (Phase 04) build on the same tap.
-   */
+  /** Peak (linear) of the master output right now, the louder of the two channels. */
   measurePeak(): number {
-    if (!this.ctx || !this.master) return 0;
-    if (!this.analyser) {
-      this.analyser = this.ctx.createAnalyser();
-      this.analyser.fftSize = 2048;
-      this.master.connect(this.analyser);
-    }
-    const samples = new Float32Array(this.analyser.fftSize);
-    this.analyser.getFloatTimeDomainData(samples);
-    let peak = 0;
-    for (const s of samples) peak = Math.max(peak, Math.abs(s));
-    return peak;
+    const reading = this.meter(MASTER_METER);
+    return reading ? Math.max(reading.left, reading.right) : 0;
   }
 
   get contextState(): AudioContextState | "none" {
@@ -294,18 +341,38 @@ export class AudioEngine {
     this.master.gain.setTargetAtTime(target, this.ctx.currentTime, 0.01);
   }
 
+  private makeMeter(input: AudioNode): Meter {
+    const ctx = this.context();
+    const splitter = ctx.createChannelSplitter(2);
+    const analysers = [ctx.createAnalyser(), ctx.createAnalyser()] as [AnalyserNode, AnalyserNode];
+    input.connect(splitter);
+    analysers.forEach((analyser, channel) => {
+      analyser.fftSize = METER_FFT;
+      splitter.connect(analyser, channel);
+    });
+    return { splitter, analysers, data: new Float32Array(METER_FFT) };
+  }
+
   private makeLayer(buffer: AudioBuffer, level: number): Layer {
     const ctx = this.context();
     const gain = ctx.createGain();
     gain.gain.value = level;
-    if (this.master) gain.connect(this.master);
-    return { buffer, gain, level, source: null };
+    const panner = ctx.createStereoPanner();
+    gain.connect(panner);
+    if (this.master) panner.connect(this.master);
+    return { buffer, gain, panner, meter: this.makeMeter(panner), level, pan: 0, source: null };
+  }
+
+  private disconnectLayer(layer: Layer): void {
+    layer.gain.disconnect();
+    layer.panner.disconnect();
+    layer.meter.splitter.disconnect();
   }
 
   private removeStemLayers(): void {
     for (const [name, layer] of [...this.layers]) {
       if (name === ORIGINAL_LAYER) continue;
-      layer.gain.disconnect();
+      this.disconnectLayer(layer);
       this.layers.delete(name);
     }
   }

@@ -25,7 +25,8 @@ Os perfis definem limites explícitos: nenhum job consome recursos ilimitados.
 | `htdemucs` | vocals, drums, bass, other | Primeira escolha | Bom equilíbrio entre qualidade e velocidade; cabe em 8 GB |
 | `htdemucs_ft` | vocals, drums, bass, other | Opção "alta qualidade" | Cerca de 4× mais lento (4 modelos ajustados) |
 | `htdemucs_6s` | + guitar, piano | Opção estendida | Piano ainda é fraco; marcar como experimental na UI |
-| BS-RoFormer / Mel-RoFormer | vocals/instrumental (e outros) | Avaliar | Melhor SDR em vocais; só com pesos de licença clara |
+| `vocals_refined` (Mel-Band RoFormer KJ + `htdemucs`) | vocals, drums, bass, other | Opção "Voz refinada" (implementada) | Voz do RoFormer, resto do HT Demucs no instrumental (ADR-017) |
+| BS-RoFormer (viperx) | vocals/instrumental | Bloqueado | Pesos sem licença declarada |
 | MDX-Net | vocals/instrumental | Avaliar | Mesma ressalva de licença |
 
 O progresso da separação vem de informação real: número de segmentos processados pelo modelo sobre o total. Não há percentual estimado sem base.
@@ -39,6 +40,24 @@ O progresso da separação vem de informação real: número de segmentos proces
 | `htdemucs_6s` | `5c90dfd2-34c22ccb.th` | 52,4 MB | 30 s de música: ~2,8 s de job |
 
 Pico de VRAM medido no teste descartável com `htdemucs`: 551 MB (segmento de 7,8 s, overlap 0,25, shifts 1). Parâmetros fixos nesta fase: `shifts=1`, `overlap=0.25`, segmento padrão do modelo. Os perfis de recursos da tabela acima ainda **não** estão implementados (escolha manual de dispositivo, segmento e `shifts` fica para depois); hoje o dispositivo é CUDA quando disponível, com queda automática para CPU em falta de VRAM.
+
+### Voz refinada (2026-12-07, ADR-017)
+
+| Modelo | Arquivos | Tamanho | Tempo medido (RTX 4060) |
+|---|---|---|---|
+| `vocals_refined` | `roformer/MelBandRoformer.ckpt` (Mel-Band RoFormer de Kimberley Jensen, 228 M parâmetros) + `demucs/955717e8-8726e21a.th` (o mesmo arquivo do `htdemucs`, reaproveitado) | 913 MB novos (997 MB com o Demucs) | "Laços" (4:09): 42,6 s de job, contra 12,7 s do `htdemucs` |
+
+Funcionamento:
+- **Voz:** o RoFormer roda em trechos de 8 s com passo de 4 s (65 trechos em "Laços"), em float16 na GPU.
+- **Instrumentos:** o HT Demucs separa `mix − voz` em bateria e baixo. "Outros" recebe o resto, então a soma dos 4 stems é o original.
+
+Medido em "Laços", no app:
+- resíduo da soma 0,0013, contra 0,052 do `htdemucs` sozinho;
+- voz alinhada com a do `htdemucs` (atraso 0);
+- nos 492 quadros de 100 ms em que o próprio `htdemucs` não ouve voz, o stem de voz fica a −82,8 dB do mix (refinada) contra −55,6 dB (`htdemucs`): **27 dB menos vazamento de instrumentos**;
+- nível típico da voz praticamente igual (−24,8 contra −25,4 dB por quadro, mediana).
+
+Download pelo Hugging Face (CDN `*.hf.co`), com tamanho e SHA-256 fixados. Pesos "MIT" segundo o model card; ver LICENSE_AUDIT.
 
 ## Análise musical
 

@@ -82,6 +82,15 @@ Códigos: `unauthorized` (401), `not_found` (404), `validation_error` (422), `co
 
 Progresso real de `download_model`: bytes baixados / total (até 97 %), depois "Verificando modelo". De `separate_stems`: decodificação 2–10 %, carga do modelo 10–15 %, um passo por segmento do modelo 15–88 % ("Separando: segmento i de N"), gravação dos FLAC 88–94 %, picos 94–98 %.
 
+## Rotas — Fase 04
+
+| Método | Caminho | Corpo | Resposta |
+|---|---|---|---|
+| PATCH | `/tracks/{id}/mix` | `{gain_db?, pan?, muted?, soloed?}` | `200 Track` — campos omitidos ficam como estão. `422`: `gain_db` fora de [−60, 6], `pan` fora de [−1, 1], NaN/infinito ou campo desconhecido; `404` faixa inexistente |
+| POST | `/separations/{id}/mix/reset` | — | `200 Separation` — todos os stems da separação a 0 dB, centro, sem mudo e sem solo, numa transação; `404` separação inexistente |
+
+`gain_db = −60` significa silêncio (−∞). Os stems copiados do cache para outro projeto começam neutros: o mix não é copiado.
+
 ### AiModel
 ```json
 {"id": "htdemucs", "family": "demucs", "name": "HT Demucs", "description": "…", "version": "4.0.1",
@@ -106,8 +115,10 @@ Progresso real de `download_model`: bytes baixados / total (até 97 %), depois "
  "playback_relative_path": "projects/<id>/playback/playback.flac|null",
  "peaks_relative_path": "projects/<id>/peaks/<track>.json",
  "format": "MP3", "codec": "mp3", "sample_rate": 44100, "channels": 2, "duration_s": 40.0,
- "size_bytes": 961767, "sha256": "hex", "created_at": "iso"}
+ "size_bytes": 961767, "sha256": "hex",
+ "gain_db": 0.0, "pan": 0.0, "muted": false, "soloed": false, "created_at": "iso"}
 ```
+`gain_db`, `pan`, `muted` e `soloed` (F04) são o canal do mixer; só os stems os usam hoje.
 Caminhos relativos ao `data_dir` (do `engine_status`), com `/`. A UI lê os arquivos pelo protocolo de assets (ADR-003).
 
 ### Arquivo de picos

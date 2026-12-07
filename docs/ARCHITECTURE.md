@@ -87,6 +87,45 @@ Saída: um FLAC 24 bits por stem em `projects/<id>/stems/<separação>/<stem>.fl
 
 Cache: `cache_key` = SHA-256 de (SHA-256 do original, modelo, versão, hash dos pesos, parâmetros, versão do Demucs, versão do código de separação, formato de saída). O mesmo pedido no mesmo projeto responde na hora com a separação existente (sem job); em outro projeto com o mesmo arquivo, o job copia os stems em vez de rodar o modelo (`device = "cache"`). Limite: 30 min de música por separação (memória: ~60 MB por minuto por stem em float32).
 
+### ADR-015 — Mixer: ganho em dB separado da compensação, medidores fora do estado
+Cada camada do `AudioEngine` tem `GainNode → StereoPannerNode → master`, mais um medidor L/R (splitter + 2 `AnalyserNode`) depois do pan; o master tem o seu. O usuário controla um fader em dB **relativo ao original**. A compensação anti-clipping (`1/output_gain`, ADR-014) é aplicada à parte, numa função pura (`features/mixer/mix.ts`): 0 dB em todos os canais soma de volta a música, e o valor salvo não depende do arquivo de stem. Mudo e solo seguem a regra de console: solo-in-place com vários solos, mudo vence o solo. Toda mudança é rampa de `AudioParam`; o mixer nunca para nem recria fontes (a sincronia da F03 não muda).
+
+Os medidores são lidos num laço de `requestAnimationFrame` que pinta canvases direto. Os valores não passam pelo Zustand, para o React não renderizar 60 vezes por segundo. O indicador de clipping fica aceso até ser limpo: um pisca de um quadro não seria visto. O master do mixer é o volume do app, o mesmo da barra de transporte, para não haver dois controles disputando o mesmo ganho.
+
+O estado de cada canal fica na linha do stem em `tracks` (some junto com a separação, por cascata). As edições são agrupadas por 300 ms e enviadas na hora ao fechar ou trocar de projeto. Descartado: tabela própria de mixer (mais uma junção, sem ganho enquanto há um mix por separação) e salvar no `localStorage` (os dados do projeto ficariam fora do banco).
+
+### ADR-016 — Migrações com chaves estrangeiras desligadas
+O SQLite não altera colunas no lugar: o modo batch do Alembic recria a tabela (cria a nova, copia, apaga a antiga, renomeia). Com `foreign_keys=ON`, apagar a tabela antiga executa o `ON DELETE CASCADE` de quem a referencia. Recriar `tracks` apagaria todas as separações (`source_track_id`) e, por elas, todos os stems. A primeira versão da migração 0004 fez exatamente isso numa **cópia** do banco real (95 → 19 faixas, 16 → 0 separações) antes de chegar ao banco de verdade.
+
+Desde então, `upgrade_to_head` desliga as chaves estrangeiras na conexão antes da transação de migração (o `PRAGMA` só vale fora de transação), roda as migrações, confere tudo com `PRAGMA foreign_key_check` antes do commit (violação aborta sem gravar) e religa as chaves. As migrações também evitam reconstruir tabelas quando um `ALTER TABLE ADD COLUMN` basta (a 0004 usa só isso). Testes: dados de uma separação sobrevivem à 0004 e a uma reconstrução forçada de `tracks`. Regra: toda migração nova é testada numa cópia do banco real antes de rodar no app.
+
+### ADR-017 — "Voz refinada": voz de um modelo especialista, resto do HT Demucs, soma exata
+Pedido do usuário: voz mais limpa que a do HT Demucs. Escolha do usuário entre as opções com licença verificada nas fontes primárias: **Mel-Band RoFormer de Kimberley Jensen**. SDR de voz 10,98 contra 8,38 do `htdemucs_ft` (tabela do ZFTurbo, Multisong). Pesos marcados "License: mit" no model card do Hugging Face. O repositório de código da autora não declara licença (registrado em LICENSE_AUDIT).
+
+Pipeline `vocals_refined`:
+- `voz = RoFormer(mix)` em trechos de 8 s, passo de 4 s e fade de 0,8 s, igual ao `demix` do ZFTurbo; float16 automático na GPU.
+- `instrumental = mix − voz`.
+- HT Demucs separa o instrumental em bateria, baixo, outros e voz residual.
+- **`outros = instrumental − bateria − baixo`**. O que o Demucs ainda chamaria de voz no instrumental vai para "outros", e a soma dos 4 stems é o original por construção.
+
+Na GPU, um modelo de cada vez: o RoFormer volta para a CPU antes de o Demucs rodar. Falta de VRAM em qualquer etapa refaz tudo na CPU.
+
+Manifesto:
+- Um arquivo pode morar na pasta de outra família (`"family": "demucs"`). O `htdemucs` já instalado é reaproveitado: o download baixa só o RoFormer, e remover um modelo não apaga um arquivo que outro modelo instalado usa.
+- Hosts permitidos aceitam sufixo (`.hf.co`), porque o Hugging Face redireciona para CDNs regionais (`us.aws.cdn.hf.co`). O SHA-256 completo continua obrigatório.
+- O checkpoint é um state dict puro: `torch.load(weights_only=True)` e `load_state_dict(strict=True)`.
+
+Código:
+- A arquitetura foi copiada do ZFTurbo (MIT, com o aviso no cabeçalho) só com a inferência.
+- O banco de filtros mel do librosa foi reimplementado em NumPy, para não trazer o librosa e suas dependências.
+- O carregamento estrito confere a divisão em bandas: qualquer banda com outro número de bins muda a forma dos pesos.
+- Dependência nova: `rotary-embedding-torch` 0.9.2 (MIT), só no venv.
+
+Descartados:
+- BS-RoFormer viperx: nenhuma licença declarada nos pesos.
+- MDX23C: os pesos não declaram licença.
+- `htdemucs_ft` como fonte da voz: licença clara, mas ganho pequeno.
+
 ## Estrutura de diretórios
 
 ```

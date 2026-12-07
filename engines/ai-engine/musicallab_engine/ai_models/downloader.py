@@ -54,7 +54,7 @@ Fetch = Callable[[str], _Response]
 
 def _check_url(url: str, allowed_hosts: frozenset[str]) -> None:
     parsed = urllib.parse.urlparse(url)
-    if parsed.scheme != "https" or parsed.hostname not in allowed_hosts:
+    if parsed.scheme != "https" or not catalog.host_allowed(parsed.hostname, allowed_hosts):
         raise ModelDownloadError(f"Endereço de download não permitido: {parsed.scheme}://{parsed.hostname}")
 
 
@@ -128,6 +128,7 @@ def make_download_handler(
             final = catalog.file_path(settings.models_dir, spec, f)
             if f not in todo:
                 continue
+            final.parent.mkdir(parents=True, exist_ok=True)
             part = final.with_name(final.name + ".part")
             digest = hashlib.sha256()
             written = 0

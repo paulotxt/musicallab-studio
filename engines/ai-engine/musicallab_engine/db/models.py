@@ -23,6 +23,10 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
 
 
+MIX_MIN_DB = -60.0  # fader bottom: silence
+MIX_MAX_DB = 6.0
+
+
 def new_id() -> str:
     return str(uuid.uuid4())
 
@@ -87,6 +91,8 @@ class Track(Base):
     __tablename__ = "tracks"
     __table_args__ = (
         CheckConstraint("kind IN ('original','stem','mix')", name="ck_tracks_kind"),
+        CheckConstraint(f"gain_db BETWEEN {MIX_MIN_DB} AND {MIX_MAX_DB}", name="ck_tracks_gain_db"),
+        CheckConstraint("pan BETWEEN -1 AND 1", name="ck_tracks_pan"),
         Index("ix_tracks_project_id", "project_id"),
         Index("ix_tracks_separation_id", "separation_id"),
     )
@@ -114,6 +120,12 @@ class Track(Base):
         ForeignKey("separations.id", ondelete="CASCADE", use_alter=True, name="fk_tracks_separation_id"),
         nullable=True,
     )
+    # Mixer channel (Phase 04). gain_db is the user's fader relative to unity with the original;
+    # MIX_MIN_DB means silence (−∞). The stems' anti-clipping gain is compensated separately.
+    gain_db: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, server_default="0")
+    pan: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, server_default="0")
+    muted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    soloed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utcnow)
 
 

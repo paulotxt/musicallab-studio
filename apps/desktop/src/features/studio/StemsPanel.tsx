@@ -5,6 +5,7 @@ import { Button } from "../../components/common/Button";
 import { useNavStore } from "../../stores/navStore";
 import { isActive, useSeparationStore } from "../../stores/separationStore";
 import { useStudioStore } from "../../stores/studioStore";
+import { isAudible } from "../mixer/mix";
 import { deviceLabel, stemColor, stemLabel } from "../separation/stems";
 
 /** Overview of a stem's peaks ([min, max] pairs) across the whole song. */
@@ -40,8 +41,7 @@ function Sparkline({ peaks, color, dim }: { peaks: Float32Array | undefined; col
 }
 
 export function StemsPanel() {
-  const { project, separation, stemsStatus, stemsError, stemPeaks, listen, stemOn, setListen, toggleStem, soloStem } =
-    useStudioStore();
+  const { project, separation, stemsStatus, stemsError, stemPeaks, listen, mix, setListen } = useStudioStore();
   const go = useNavStore((s) => s.go);
   const { job, jobProjectId, cancel, models } = useSeparationStore();
   const running = isActive(job) && jobProjectId === project?.id;
@@ -102,34 +102,18 @@ export function StemsPanel() {
           <ul className="flex flex-col">
             {separation.stems.map((track) => {
               const name = track.stem_name ?? "";
-              const on = stemOn[name] !== false;
-              const audible = listen === "stems" && on;
+              const audible = listen === "stems" && isAudible(name, mix);
               return (
                 <li key={track.id} className="flex items-center gap-1.5 px-2 py-0.5" data-stem={name}>
-                  <button
-                    type="button"
-                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-sm hover:bg-surface-2"
-                    aria-label={on ? `Silenciar ${stemLabel(name)}` : `Ligar ${stemLabel(name)}`}
-                    aria-pressed={on}
-                    onClick={() => toggleStem(name)}
-                  >
-                    {on ? <Volume2 size={13} /> : <VolumeX size={13} className="text-text-muted" />}
-                  </button>
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center" title={audible ? "Tocando" : "Sem som"}>
+                    {audible ? <Volume2 size={13} /> : <VolumeX size={13} className="text-text-muted" />}
+                  </span>
                   <span className="w-16 shrink-0 truncate text-xs" style={{ color: stemColor(name) }}>
                     {stemLabel(name)}
                   </span>
                   <div className="min-w-0 flex-1">
                     <Sparkline peaks={stemPeaks[name]} color={stemColor(name)} dim={!audible} />
                   </div>
-                  <button
-                    type="button"
-                    className="h-6 w-6 shrink-0 rounded-sm text-[11px] font-semibold text-text-muted hover:bg-surface-2 hover:text-text"
-                    aria-label={`Solo ${stemLabel(name)}`}
-                    title="Solo"
-                    onClick={() => soloStem(name)}
-                  >
-                    S
-                  </button>
                 </li>
               );
             })}

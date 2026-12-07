@@ -32,6 +32,18 @@ class FakeSource {
   }
 }
 
+class FakeAnalyser {
+  fftSize = 2048;
+  /** What getFloatTimeDomainData reports. */
+  samples: number[] = [];
+  connect() {}
+  disconnect() {}
+  getFloatTimeDomainData(out: Float32Array) {
+    out.fill(0);
+    out.set(this.samples.slice(0, out.length));
+  }
+}
+
 class FakeContext {
   static last: FakeContext;
   currentTime = 0;
@@ -39,6 +51,22 @@ class FakeContext {
   destination = {};
   sources: FakeSource[] = [];
   gains: { gain: FakeParam; connect(): void; disconnect(): void }[] = [];
+  panners: { pan: FakeParam; connect(): void; disconnect(): void }[] = [];
+  analysers: FakeAnalyser[] = [];
+  createStereoPanner() {
+    const p = { pan: new FakeParam(), connect() {}, disconnect() {} };
+    p.pan.value = 0;
+    this.panners.push(p);
+    return p;
+  }
+  createChannelSplitter() {
+    return { connect() {}, disconnect() {} };
+  }
+  createAnalyser() {
+    const a = new FakeAnalyser();
+    this.analysers.push(a);
+    return a;
+  }
   constructor() {
     FakeContext.last = this;
   }
@@ -215,6 +243,40 @@ describe("EngineMediaAdapter", () => {
     expect(ctx().sources.length).toBe(before);
     expect(engine.layerLevel("vocals")).toBe(1);
     expect(engine.layerLevel("original")).toBe(0);
+  });
+
+  it("mixer changes (gain, pan) ramp params without restarting sources", async () => {
+    await engine.loadStems([
+      { name: "vocals", encoded: new ArrayBuffer(8) },
+      { name: "drums", encoded: new ArrayBuffer(8) },
+    ]);
+    ctx().currentTime = 2;
+    await engine.play();
+    const anchor = engine.anchorClock;
+    const before = ctx().sources.length;
+    engine.setLayerLevels({ vocals: 0.25, drums: 0 });
+    engine.setLayerPans({ vocals: -1, drums: 3, original: Number.NaN });
+    expect(ctx().sources.length).toBe(before);
+    expect(engine.anchorClock).toBe(anchor);
+    expect(engine.layerPan("vocals")).toBe(-1);
+    expect(engine.layerPan("drums")).toBe(1); // clamped
+    expect(engine.layerPan("original")).toBe(0); // NaN ignored
+    // Layer order of creation: original, vocals, drums → panners[1] is vocals.
+    expect(ctx().panners[1]?.pan.value).toBe(-1);
+  });
+
+  it("meters report the peak per channel of a layer and of the master", async () => {
+    await engine.loadStems([{ name: "vocals", encoded: new ArrayBuffer(8) }]);
+    // Analysers in creation order: master L/R, original L/R, vocals L/R.
+    const [masterL, masterR, , , vocalsL, vocalsR] = ctx().analysers;
+    masterL!.samples = [0.1, -0.6, 0.2];
+    masterR!.samples = [1.2];
+    vocalsL!.samples = [-0.3];
+    vocalsR!.samples = [0];
+    expect(engine.meter("master")).toEqual({ left: expect.closeTo(0.6), right: expect.closeTo(1.2) });
+    expect(engine.meter("vocals")).toEqual({ left: expect.closeTo(0.3), right: 0 });
+    expect(engine.meter("nope")).toBeNull();
+    expect(engine.measurePeak()).toBeCloseTo(1.2);
   });
 
   it("adding stems while playing restarts all layers at the current position", async () => {

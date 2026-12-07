@@ -11,6 +11,7 @@ import type {
   Separation,
   Storage,
   Track,
+  TrackMixPatch,
 } from "@musicallab/shared-types";
 
 import { getTransport } from "./transport";
@@ -58,6 +59,11 @@ export const api = {
   startSeparation: (projectId: string, modelId: string) =>
     call<SeparateResult>("POST", `/projects/${encodeURIComponent(projectId)}/separations`, { model_id: modelId }),
   deleteSeparation: (id: string) => call<null>("DELETE", `/separations/${encodeURIComponent(id)}`),
+
+  updateTrackMix: (trackId: string, patch: TrackMixPatch) =>
+    call<Track>("PATCH", `/tracks/${encodeURIComponent(trackId)}/mix`, patch),
+  resetMix: (separationId: string) =>
+    call<Separation>("POST", `/separations/${encodeURIComponent(separationId)}/mix/reset`),
 
   listJobs: () => call<Job[]>("GET", "/jobs"),
   getJob: (id: string) => call<Job>("GET", `/jobs/${encodeURIComponent(id)}`),

@@ -139,7 +139,8 @@ check("stems panel offers separation", wait(text_present("Esta música ainda nã
 
 # -- 2. models ------------------------------------------------------------------------------------
 click_expr(button_with_text("Separação"))
-check("separation screen lists 3 models", wait(f"document.querySelectorAll('[data-model]').length === 3", 15))
+check("separation screen lists the Demucs models", wait(
+    "['htdemucs','htdemucs_ft','htdemucs_6s'].every(id => document.querySelector(`[data-model=\"${id}\"]`))", 15))
 models = {m["id"]: m for m in js(f"{SEP}.models")}
 shot("p03_models.png")
 

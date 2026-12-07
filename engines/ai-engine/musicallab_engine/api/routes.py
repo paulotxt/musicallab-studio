@@ -27,6 +27,7 @@ from musicallab_engine.api.schemas import (
     MarkerCreate,
     MarkerOut,
     MarkerUpdate,
+    MixIn,
     ModelOut,
     ProjectCreate,
     ProjectOut,
@@ -426,8 +427,17 @@ def remove_model(model_id: str, request: Request, settings: SettingsDep) -> Resp
             raise HTTPException(status.HTTP_409_CONFLICT, "O modelo está em uso")
         for row in session.scalars(select(InstalledModel).where(InstalledModel.name == spec.id)):
             session.delete(row)
+        # A file shared with another installed model (e.g. HT Demucs inside "Voz refinada") stays.
+        still_used = {
+            catalog.file_path(settings.models_dir, other, f)
+            for other in catalog.manifest().models.values()
+            if other.id != spec.id and is_installed(session, other) is not None
+            for f in other.files
+        }
     for f in spec.files:
-        catalog.file_path(settings.models_dir, spec, f).unlink(missing_ok=True)
+        path = catalog.file_path(settings.models_dir, spec, f)
+        if path not in still_used:
+            path.unlink(missing_ok=True)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -503,6 +513,30 @@ def delete_separation(separation_id: str, request: Request, settings: SettingsDe
     if stems_dir.is_dir() and stems_dir.is_relative_to(settings.projects_dir):
         shutil.rmtree(stems_dir, ignore_errors=True)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# -- mixer (Phase 04) ----------------------------------------------------------------
+@router.patch("/tracks/{track_id}/mix", response_model=TrackOut)
+def update_track_mix(track_id: str, body: MixIn, session: SessionDep) -> Track:
+    track = session.get(Track, track_id)
+    if track is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Track not found")
+    for field, value in body.model_dump(exclude_none=True).items():
+        setattr(track, field, value)
+    session.flush()
+    return track
+
+
+@router.post("/separations/{separation_id}/mix/reset", response_model=SeparationOut)
+def reset_separation_mix(separation_id: str, session: SessionDep) -> SeparationOut:
+    """Every stem of the separation back to 0 dB, centre, not muted, not soloed (one transaction)."""
+    separation = session.get(Separation, separation_id)
+    if separation is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Separation not found")
+    for track in separation_job.stems_of(session, separation_id):
+        track.gain_db, track.pan, track.muted, track.soloed = 0.0, 0.0, False, False
+    session.flush()
+    return _separation_out(session, separation)
 
 
 # -- jobs ----------------------------------------------------------------------------

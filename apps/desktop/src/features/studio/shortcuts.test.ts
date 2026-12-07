@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { projectFilePath, parsePeaks } from "../../audio/projectFiles";
 import { fileNameOf, hasAudioExtension } from "../../stores/importStore";
-import { actionForKey } from "./shortcuts";
+import { actionForKey, focusKeepsKey } from "./shortcuts";
 
 const key = (k: string, mods: Partial<KeyboardEvent> = {}) => ({
   key: k,
@@ -28,6 +28,17 @@ describe("studio shortcuts", () => {
   it("leaves modified keys to the system", () => {
     expect(actionForKey(key("l", { ctrlKey: true }))).toBeNull();
     expect(actionForKey(key("x"))).toBeNull();
+  });
+
+  it("a focused slider keeps only its own keys; text fields keep all", () => {
+    const slider = Object.assign(document.createElement("input"), { type: "range" });
+    for (const k of ["ArrowUp", "ArrowDown", "ArrowLeft", "Home", "End", "PageDown"]) expect(focusKeepsKey(slider, k)).toBe(true);
+    for (const k of [" ", "l", "m", "Escape", "+", "0"]) expect(focusKeepsKey(slider, k)).toBe(false);
+    const text = Object.assign(document.createElement("input"), { type: "text" });
+    expect(focusKeepsKey(text, " ")).toBe(true);
+    expect(focusKeepsKey(document.createElement("textarea"), "l")).toBe(true);
+    expect(focusKeepsKey(document.createElement("button"), " ")).toBe(false);
+    expect(focusKeepsKey(null, " ")).toBe(false);
   });
 });
 

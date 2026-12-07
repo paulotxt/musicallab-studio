@@ -56,7 +56,10 @@ Esta auditoria é técnica, não jurídica. Antes da Fase 07 ela deve ser revisa
 | lameenc (dependência declarada do Demucs) | LGPL | não instalado | Não é usado: os FLAC são gravados pelo FFmpeg |
 | Pesos HTDemucs (`htdemucs`, `htdemucs_ft`, `htdemucs_6s`) | MIT (declarada no repositório; não há licença separada para os pesos) | VERIFICAR | Baixados pelo usuário do servidor oficial (não redistribuídos pelo app). Confirmar a licença dos pesos e dos dados de treino antes da F07 |
 | BS-RoFormer (código lucidrains) | MIT | OK | |
-| Pesos BS-RoFormer/Mel-RoFormer da comunidade | variadas, muitas sem licença declarada | **VERIFICAR / provável BLOQUEADA** | Integrar só modelos com licença explícita |
+| Mel-Band RoFormer (código ZFTurbo, copiado em `separation/mel_band_roformer.py`) | MIT (LICENSE do repositório ZFTurbo/Music-Source-Separation-Training; aviso mantido no cabeçalho) | OK | Só inferência; banco mel reimplementado sem librosa (ADR-017) |
+| rotary-embedding-torch 0.9.2 | MIT | OK | Dependência da arquitetura RoFormer; só no venv |
+| Pesos Mel-Band RoFormer de Kimberley Jensen (`MelBandRoformer.ckpt`, "Voz refinada") | "License: mit" no model card do Hugging Face (KimberleyJSN/melbandroformer); o repositório de código da autora não declara licença | **VERIFICAR** (aprovado pelo usuário em 2026-12-07 para uso local) | Baixados pelo usuário do Hugging Face, não redistribuídos. Antes da F07: confirmar com a autora e conferir os dados de treino |
+| Pesos BS-RoFormer (viperx) e MDX23C da comunidade | nenhuma licença declarada nos pesos (TRvlvr/model_repo, releases do ZFTurbo) | **BLOQUEADA** até haver licença | Integrar só modelos com licença explícita |
 | MDX-Net (UVR) | pesos com licenças variadas | VERIFICAR | |
 | audio-separator (wrapper) | MIT | OK | A licença dos pesos que ele baixa continua valendo |
 | madmom (código) | BSD | OK | |

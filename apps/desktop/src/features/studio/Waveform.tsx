@@ -9,6 +9,7 @@ import TimelinePlugin from "wavesurfer.js/dist/plugins/timeline.esm.js";
 import { EngineMediaAdapter } from "../../audio/EngineMediaAdapter";
 import { audioEngine } from "../../audio/engineInstance";
 import { pixelsPerSecond, useStudioStore } from "../../stores/studioStore";
+import { clearWaveView, setWaveView } from "./waveView";
 
 const SELECTION_ID = "selection";
 const MARKER_PREFIX = "marker:";
@@ -114,6 +115,7 @@ export function Waveform() {
 
     return () => {
       observer.disconnect();
+      clearWaveView(ws);
       ws.destroy();
       adapter.destroy();
       wsRef.current = null;
@@ -125,7 +127,9 @@ export function Waveform() {
   useEffect(() => {
     const ws = wsRef.current;
     if (!ws || fitPps <= 0) return;
-    ws.zoom(pixelsPerSecond(zoomLevel, fitPps));
+    const pps = pixelsPerSecond(zoomLevel, fitPps);
+    ws.zoom(pps);
+    setWaveView(ws, pps); // the stem lanes follow this view
   }, [zoomLevel, fitPps]);
 
   // Selection from the store (cleared with Escape / button).
