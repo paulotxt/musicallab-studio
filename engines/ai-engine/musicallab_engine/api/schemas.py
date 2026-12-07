@@ -33,6 +33,7 @@ class StorageOut(BaseModel):
     disk_free_bytes: int
     app_data_bytes: int
     webview_cache_bytes: int
+    models_bytes: int
 
 
 class ProjectCreate(BaseModel):
@@ -161,3 +162,44 @@ class SettingIn(BaseModel):
 class SettingOut(BaseModel):
     key: str
     value: Any
+
+
+class ModelOut(BaseModel):
+    id: str
+    family: str
+    name: str
+    description: str
+    version: str
+    license: str
+    recommended: bool
+    sources: list[str]
+    size_bytes: int
+    installed: bool
+    installed_at: datetime | None
+    # Active download job, if any (pending/processing).
+    download_job: JobOut | None
+
+
+class SeparateIn(BaseModel):
+    model_id: str = Field(pattern=r"^[a-z0-9_]{1,64}$")
+
+
+class SeparationOut(BaseModel):
+    id: str
+    project_id: str
+    source_track_id: str
+    model_id: str
+    model_version: str
+    device: str
+    processing_s: float
+    output_gain: float
+    params: dict[str, Any]
+    created_at: datetime
+    stems: list[TrackOut]
+
+
+class SeparateOut(BaseModel):
+    """Either a job was started, or an identical separation already exists in the project."""
+
+    job: JobOut | None
+    separation: SeparationOut | None

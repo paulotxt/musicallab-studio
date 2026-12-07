@@ -39,7 +39,7 @@ JOB_TYPE = "import_audio"
 _CHUNK = 1024 * 1024
 
 
-class AudioImportError(RuntimeError):  # noqa: N801 â€” avoid shadowing builtin ImportError
+class AudioImportError(RuntimeError):  # noqa: N801 — avoid shadowing builtin ImportError
     """Import failed for a reason the user can act on."""
 
 
@@ -105,10 +105,10 @@ def make_import_handler(settings: Settings, session_factory: sessionmaker[Sessio
         try:
             info = ffmpeg.probe(source)
         except ffmpeg.FFmpegError as exc:
-            raise AudioImportError(f"Arquivo de Ã¡udio invÃ¡lido ou corrompido ({exc})") from None
+            raise AudioImportError(f"Arquivo de áudio inválido ou corrompido ({exc})") from None
         decoders, _ = ffmpeg.available_codecs()
         if info.codec not in decoders:
-            raise AudioImportError(f"Codec nÃ£o suportado: {info.codec or 'desconhecido'}")
+            raise AudioImportError(f"Codec não suportado: {info.codec or 'desconhecido'}")
 
         project_dir = settings.projects_dir / project_id
         staging = project_dir / ".staging" / ctx.job_id
@@ -131,19 +131,19 @@ def make_import_handler(settings: Settings, session_factory: sessionmaker[Sessio
             def on_verify(n: int) -> None:
                 nonlocal verified
                 verified += n
-                report(0.45 + 0.05 * verified / size, "Verificando cÃ³pia")
+                report(0.45 + 0.05 * verified / size, "Verificando cópia")
 
             if _sha256(staged_original, on_verify) != source_hash:
-                raise AudioImportError("A cÃ³pia nÃ£o confere com o original (SHA-256)")
+                raise AudioImportError("A cópia não confere com o original (SHA-256)")
 
             staged_playback: Path | None = None
             if info.codec not in BROWSER_SAFE_CODECS:
-                report(0.5, "Gerando cÃ³pia de reproduÃ§Ã£o (FLAC)", force=True)
+                report(0.5, "Gerando cópia de reprodução (FLAC)", force=True)
                 staged_playback = staging / "playback.flac"
                 try:
                     ffmpeg.transcode_to_flac(staged_original, staged_playback)
                 except ffmpeg.FFmpegError as exc:
-                    raise AudioImportError(f"Falha ao gerar cÃ³pia de reproduÃ§Ã£o ({exc})") from None
+                    raise AudioImportError(f"Falha ao gerar cópia de reprodução ({exc})") from None
                 ctx.check_cancelled()
 
             report(0.55, "Gerando forma de onda", force=True)
@@ -154,7 +154,7 @@ def make_import_handler(settings: Settings, session_factory: sessionmaker[Sessio
                     on_progress=lambda p: report(0.55 + 0.42 * p, "Gerando forma de onda"),
                 )
             except ffmpeg.FFmpegError as exc:
-                raise AudioImportError(f"Falha ao decodificar o Ã¡udio ({exc})") from None
+                raise AudioImportError(f"Falha ao decodificar o áudio ({exc})") from None
 
             track_id = new_id()
             staged_peaks = staging / "peaks.json"
@@ -171,12 +171,12 @@ def make_import_handler(settings: Settings, session_factory: sessionmaker[Sessio
             with session_factory.begin() as session:
                 project = session.get(Project, project_id)
                 if project is None:
-                    raise AudioImportError("O projeto foi excluÃ­do durante a importaÃ§Ã£o")
+                    raise AudioImportError("O projeto foi excluído durante a importação")
                 if has_original(session, project_id):
-                    raise AudioImportError("Este projeto jÃ¡ tem uma mÃºsica importada")
+                    raise AudioImportError("Este projeto já tem uma música importada")
                 for _staged, final in pairs:
                     if final.exists():
-                        raise AudioImportError(f"Arquivo de destino jÃ¡ existe: {final.name}")
+                        raise AudioImportError(f"Arquivo de destino já existe: {final.name}")
                 for staged, final in pairs:
                     final.parent.mkdir(parents=True, exist_ok=True)
                     os.replace(staged, final)

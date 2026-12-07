@@ -1,4 +1,5 @@
 import type {
+  AiModel,
   AudioFormat,
   HardwareReport,
   Health,
@@ -6,6 +7,8 @@ import type {
   Job,
   Marker,
   Project,
+  SeparateResult,
+  Separation,
   Storage,
   Track,
 } from "@musicallab/shared-types";
@@ -45,6 +48,16 @@ export const api = {
   updateMarker: (id: string, patch: { time_s?: number; label?: string }) =>
     call<Marker>("PATCH", `/markers/${encodeURIComponent(id)}`, patch),
   deleteMarker: (id: string) => call<null>("DELETE", `/markers/${encodeURIComponent(id)}`),
+
+  listModels: () => call<AiModel[]>("GET", "/models"),
+  downloadModel: (id: string) => call<Job>("POST", `/models/${encodeURIComponent(id)}/download`),
+  removeModel: (id: string) => call<null>("DELETE", `/models/${encodeURIComponent(id)}`),
+
+  listSeparations: (projectId: string) =>
+    call<Separation[]>("GET", `/projects/${encodeURIComponent(projectId)}/separations`),
+  startSeparation: (projectId: string, modelId: string) =>
+    call<SeparateResult>("POST", `/projects/${encodeURIComponent(projectId)}/separations`, { model_id: modelId }),
+  deleteSeparation: (id: string) => call<null>("DELETE", `/separations/${encodeURIComponent(id)}`),
 
   listJobs: () => call<Job[]>("GET", "/jobs"),
   getJob: (id: string) => call<Job>("GET", `/jobs/${encodeURIComponent(id)}`),

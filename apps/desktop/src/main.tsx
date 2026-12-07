@@ -17,14 +17,21 @@ createRoot(root).render(
 // Dev-only automation seam for in-app verification (docs/TESTING_STRATEGY.md): imports go through
 // the same store path as the open dialog and drag-drop. Stripped from production builds.
 if (import.meta.env.DEV) {
-  void Promise.all([import("./stores/importStore"), import("./audio/engineInstance")]).then(
-    ([{ useImportStore }, { audioEngine }]) => {
-      Object.assign(window, {
-        __mlabDev: {
-          importFile: (path: string) => useImportStore.getState().start(path),
-          engine: audioEngine,
-        },
-      });
-    },
-  );
+  void Promise.all([
+    import("./stores/importStore"),
+    import("./audio/engineInstance"),
+    import("./stores/studioStore"),
+    import("./stores/separationStore"),
+    import("./stores/navStore"),
+  ]).then(([{ useImportStore }, { audioEngine }, { useStudioStore }, { useSeparationStore }, { useNavStore }]) => {
+    Object.assign(window, {
+      __mlabDev: {
+        importFile: (path: string) => useImportStore.getState().start(path),
+        engine: audioEngine,
+        studio: () => useStudioStore.getState(),
+        separation: () => useSeparationStore.getState(),
+        nav: () => useNavStore.getState(),
+      },
+    });
+  });
 }

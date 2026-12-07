@@ -44,6 +44,12 @@ class Settings(BaseSettings):
     def projects_dir(self) -> Path:
         return self.data_dir / "projects"
 
+    @property
+    def models_dir(self) -> Path:
+        return self.data_dir / "models"
+
     def ensure_dirs(self) -> None:
-        for directory in (self.data_dir, self.db_path.parent, self.logs_dir, self.projects_dir):
+        for directory in (
+            self.data_dir, self.db_path.parent, self.logs_dir, self.projects_dir, self.models_dir
+        ):
             directory.mkdir(parents=True, exist_ok=True)

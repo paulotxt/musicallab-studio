@@ -5,6 +5,7 @@ import { PhaseNotice } from "../components/common/PhaseNotice";
 import { StatusDot } from "../components/common/StatusDot";
 import { DashboardScreen } from "../features/dashboard/DashboardScreen";
 import { FileDropOverlay, ImportStatusBar } from "../features/import/ImportControls";
+import { SeparationScreen } from "../features/separation/SeparationScreen";
 import { SettingsScreen } from "../features/settings/SettingsScreen";
 import { StudioScreen } from "../features/studio/StudioScreen";
 import { useEngineStore } from "../stores/engineStore";
@@ -13,7 +14,7 @@ import { type ScreenId, useNavStore } from "../stores/navStore";
 const NAV: { id: ScreenId; label: string; icon: LucideIcon; phase?: string }[] = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
   { id: "studio", label: "Music Studio", icon: AudioLines },
-  { id: "separation", label: "Separação", icon: Split, phase: "F03" },
+  { id: "separation", label: "Separação", icon: Split },
   { id: "analysis", label: "Análise", icon: BarChart3, phase: "F05" },
   { id: "settings", label: "Configurações", icon: Settings },
 ];
@@ -27,15 +28,7 @@ function Screen({ id }: { id: ScreenId }) {
     case "studio":
       return <StudioScreen />;
     case "separation":
-      return (
-        <PhaseNotice
-          icon={Split}
-          title="Separação de stems"
-          phase="Fase 03"
-          description="Separação local com Demucs na GPU (CUDA) ou CPU, com progresso real por segmento, cancelamento e cache."
-          items={["Vocals, drums, bass, other", "Guitarra e piano (6 stems)", "Escolha de modelo", "Diagnóstico de hardware", "Fila de tarefas", "Cancelamento"]}
-        />
-      );
+      return <SeparationScreen />;
     case "analysis":
       return (
         <PhaseNotice

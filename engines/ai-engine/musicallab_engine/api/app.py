@@ -15,12 +15,16 @@ from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from musicallab_engine import __version__
+from musicallab_engine.ai_models.downloader import JOB_TYPE as DOWNLOAD_JOB_TYPE
+from musicallab_engine.ai_models.downloader import make_download_handler, remove_partial_downloads
 from musicallab_engine.api.routes import router
 from musicallab_engine.audio.importer import JOB_TYPE as IMPORT_JOB_TYPE
 from musicallab_engine.audio.importer import make_import_handler
 from musicallab_engine.config import Settings
 from musicallab_engine.db import create_db_engine, create_session_factory, upgrade_to_head
 from musicallab_engine.jobs import JobManager
+from musicallab_engine.separation.job import JOB_TYPE as SEPARATION_JOB_TYPE
+from musicallab_engine.separation.job import make_separation_handler
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +54,7 @@ def _host_without_port(host_header: str) -> str:
 
 
 def _remove_stale_staging(settings: Settings) -> None:
-    """Work areas of imports interrupted by a crash (their jobs were just marked failed)."""
+    """Work areas of imports/separations interrupted by a crash (their jobs were just marked failed)."""
     for staging in settings.projects_dir.glob("*/.staging"):
         shutil.rmtree(staging, ignore_errors=True)
 
@@ -62,8 +66,13 @@ def create_app(settings: Settings) -> FastAPI:
     session_factory = create_session_factory(db_engine)
     job_manager = JobManager(session_factory)
     job_manager.register(IMPORT_JOB_TYPE, make_import_handler(settings, session_factory))
+    job_manager.register(DOWNLOAD_JOB_TYPE, make_download_handler(settings, session_factory))
+    job_manager.register(
+        SEPARATION_JOB_TYPE, make_separation_handler(settings, session_factory), queue="gpu"
+    )
     job_manager.recover_interrupted()
     _remove_stale_staging(settings)
+    remove_partial_downloads(settings)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:

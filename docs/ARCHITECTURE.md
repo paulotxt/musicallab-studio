@@ -73,6 +73,20 @@ O WaveSurfer, deixado por conta própria, toca o áudio com o próprio `<audio>`
 ### ADR-012 — Importação por job com cópia verificada
 O arquivo do usuário é só lido. O job `import_audio` valida o caminho (absoluto, local, sem UNC/dispositivo, arquivo comum, extensão permitida, 0 < tamanho ≤ 2 GiB), sonda com `ffprobe`, copia para uma área de trabalho `projects/<id>/.staging/<job>/` calculando o SHA-256, relê a cópia e compara o hash, gera a cópia FLAC de reprodução quando o codec não é seguro para o WebView, calcula os picos e só então move os arquivos para o lugar final e grava a `Track` numa única transação. Falha ou cancelamento removem a área de trabalho; áreas órfãs de um crash são apagadas na inicialização. Todo FFmpeg roda com lista fixa de argumentos (sem shell), `-nostdin`, `stdin=DEVNULL` e o protocolo `file:` na entrada, para que um nome de arquivo nunca seja lido como opção ou URL. Excluir um projeto cancela seus jobs, apaga as linhas e depois a pasta `projects/<id>`; o original do usuário nunca é tocado.
 
+### ADR-013 — Modelos: manifesto fixo, download restrito e carga segura
+Os pesos não vêm no repositório nem no instalador. O manifesto `engines/ai-engine/musicallab_engine/ai_models/manifest.json` (empacotado com o motor) fixa, para cada modelo, URL, tamanho e **SHA-256 completo** de cada arquivo, licença e stems. Os hashes foram calculados sobre os arquivos baixados do servidor oficial em 2026-12-07 e conferidos contra o prefixo de 8 hex que o próprio Demucs põe no nome (`<assinatura>-<sha256[:8]>.th`). O job `download_model` é o **único acesso à rede** do motor: só HTTPS, só hosts do manifesto (inclusive em redirecionamentos), GET simples sem dados do usuário, confere espaço livre antes, grava em `.part`, recusa conteúdo maior que o fixado, confere tamanho e SHA-256 e só então renomeia; cancelamento ou falha não deixam `.part` (e `.part` órfãos são apagados na inicialização). Pastas: `<data_dir>/models/<família>/`; a linha em `installed_models` guarda um hash combinado dos arquivos.
+
+Carga: o `demucs.states.load_model(caminho)` do Demucs 4.0.1 usa `torch.load` com o padrão antigo (pickle irrestrito), que o torch ≥ 2.6 recusa. O motor confere o SHA-256 (memorizado por caminho/tamanho/mtime) e carrega cada arquivo com `torch.load(weights_only=True)` dentro de `torch.serialization.safe_globals` com uma lista fechada: `HTDemucs`, `HDemucs`, `Fraction`, `numpy.dtype` e classes de dtype, e o `scalar` do numpy (nomes numpy 1 e 2). Nenhum código arbitrário de pickle é executado — teste `test_safe_loader_refuses_arbitrary_code`. O dicionário resultante vai para `states.load_model(pacote)`; `htdemucs_ft` vira um `BagOfModels` com a matriz de pesos do manifesto.
+
+Alternativas descartadas: `weights_only=False` depois do hash (funcionaria, mas executa pickle); fork do Demucs com o carregador corrigido (mais código para manter); baixar pelo `torch.hub` (sem controle de host, de `.part` nem de cancelamento).
+
+### ADR-014 — Separação: fila de GPU, progresso por segmento e cache
+O `JobManager` tem duas filas: `default` (importação, download; 2 workers) e `gpu` (1 worker): duas separações nunca disputam a VRAM, e uma separação esperando fica `pending` ("Na fila (aguardando a GPU)"). O job `separate_stems` decodifica o original com o FFmpeg para float32 estéreo a 44,1 kHz, normaliza como o CLI do Demucs e chama `demucs.apply.apply_model(split=True, overlap=0.25, shifts=1)` passando um `pool` próprio. O Demucs envia cada segmento por `pool.submit` e depois lê os resultados em ordem; o `.result()` do nosso pool confere o cancelamento e informa o progresso ("segmento i de N", N = segmentos × modelos do bag × shifts). Assim a soma com sobreposição e janelas triangulares é exatamente a do Demucs (teste compara com `apply_model` sem pool: diferença < 1e-5), e o cancelamento acontece entre segmentos. Falta de VRAM (`torch.OutOfMemoryError`) refaz na CPU. Depois do modelo, a VRAM é liberada (modelo volta à CPU e `empty_cache`); um modelo fica em cache na RAM para a próxima separação.
+
+Saída: um FLAC 24 bits por stem em `projects/<id>/stems/<separação>/<stem>.flac`, na taxa do original (reamostrado pelo FFmpeg e cortado/preenchido para o número exato de amostras quando o original não é 44,1 kHz), mais picos. Se algum stem passaria de 0,999, todos recebem o mesmo ganho e `separations.output_gain` guarda o valor; a reprodução multiplica por `1/output_gain`, de modo que a soma dos stems continua igual ao original. Tudo é gravado numa transação no fim; falha ou cancelamento removem a área de trabalho.
+
+Cache: `cache_key` = SHA-256 de (SHA-256 do original, modelo, versão, hash dos pesos, parâmetros, versão do Demucs, versão do código de separação, formato de saída). O mesmo pedido no mesmo projeto responde na hora com a separação existente (sem job); em outro projeto com o mesmo arquivo, o job copia os stems em vez de rodar o modelo (`device = "cache"`). Limite: 30 min de música por separação (memória: ~60 MB por minuto por stem em float32).
+
 ## Estrutura de diretórios
 
 ```
@@ -88,7 +102,7 @@ musicallab-studio/
     src-tauri/                 Rust: supervisor do motor, proxy, capabilities
   engines/ai-engine/           motor Python (pacote musicallab_engine)
   packages/shared-types/       tipos TS dos contratos da API
-  infrastructure/              empacotamento, instaladores, manifestos de modelos [F07]
+  infrastructure/              scripts de desenvolvimento; empacotamento e instaladores [F07]
   tests/                       testes de integração entre motores
   docs/                        esta documentação
 ```

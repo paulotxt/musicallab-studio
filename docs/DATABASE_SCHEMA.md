@@ -46,10 +46,11 @@ Arquivos de áudio de um projeto: original importado, stems e mixagens.
 | sample_rate, channels | INTEGER | |
 | duration_s | REAL | |
 | size_bytes | INTEGER | |
-| sha256 | TEXT | SHA-256 do original, conferido na cópia |
-| created_at | DATETIME | |
+| sha256 | TEXT | SHA-256 do original, conferido na cópia; nos stems, do FLAC gravado |
+| separation_id | TEXT FK → separations.id | ON DELETE CASCADE; só em stems (F03) |
+| created_at | DATETIME | nos stems, crescente na ordem do modelo (a listagem usa essa ordem) |
 
-Índices: `ix_tracks_project_id`. Um projeto tem no máximo uma faixa `original` (garantido pelo job de importação e pela rota, que responde `409`).
+Índices: `ix_tracks_project_id`, `ix_tracks_separation_id`. Um projeto tem no máximo uma faixa `original` (garantido pelo job de importação e pela rota, que responde `409`).
 
 ### markers (F02)
 | Coluna | Tipo | Regras |
@@ -62,13 +63,35 @@ Arquivos de áudio de um projeto: original importado, stems e mixagens.
 
 Índices: `ix_markers_project_time (project_id, time_s)`.
 
+### separations (F03)
+Uma separação concluída. Jobs em andamento ficam só em `processing_jobs`.
+| Coluna | Tipo | Regras |
+|---|---|---|
+| id | TEXT PK | |
+| project_id | TEXT FK → projects.id | ON DELETE CASCADE |
+| source_track_id | TEXT FK → tracks.id | ON DELETE CASCADE (a faixa original) |
+| model_id, model_version | TEXT | do manifesto |
+| model_sha256 | TEXT | hash combinado dos arquivos de pesos |
+| params_json | TEXT | `{"shifts", "overlap", "segment"}` |
+| cache_key | TEXT | ver ADR-014 |
+| relative_dir | TEXT | `projects/<id>/stems/<separação>` |
+| device | TEXT | `cuda`, `cpu` ou `cache` |
+| processing_s | REAL | tempo do job |
+| output_gain | REAL | ganho anti-clipping aplicado aos FLAC (1,0 = nenhum) |
+| created_at | DATETIME | |
+
+Índices: `ix_separations_project_id`, `ix_separations_cache_key`. `tracks.separation_id` e `separations.source_track_id` formam um ciclo de chaves estrangeiras; no modelo SQLAlchemy a FK de `tracks` usa `use_alter` (nome `fk_tracks_separation_id`).
+
 ### Arquivos de um projeto
 ```
 <data_dir>/projects/<project_id>/
   source/original<ext>        cópia byte a byte do arquivo importado
   playback/playback.flac      só quando o codec não toca no WebView (ex.: ALAC)
-  peaks/<track_id>.json       picos da waveform
-  .staging/<job_id>/          área de trabalho de uma importação em andamento (apagada ao terminar)
+  peaks/<track_id>.json       picos da waveform (original e stems)
+  stems/<separation_id>/<stem>.flac   stems de uma separação (F03)
+  .staging/<job_id>/          área de trabalho de uma importação ou separação em andamento (apagada ao terminar)
+
+<data_dir>/models/<família>/<arquivo>   pesos baixados (F03); `.part` durante o download
 ```
 
 ### processing_jobs
@@ -76,7 +99,7 @@ Arquivos de áudio de um projeto: original importado, stems e mixagens.
 |---|---|---|
 | id | TEXT PK | |
 | project_id | TEXT FK → projects.id | ON DELETE CASCADE, nulo para jobs globais (ex.: download de modelo) |
-| job_type | TEXT | `separation`, `analysis_bpm`, `export`… |
+| job_type | TEXT | `import_audio` (F02), `download_model`, `separate_stems` (F03); `analysis_bpm`, `export`… nas fases seguintes |
 | status | TEXT | CHECK em `pending`, `preparing`, `processing`, `completed`, `failed`, `cancelled` |
 | progress | REAL | 0–1, nulo quando não há medida real |
 | progress_label | TEXT | etapa atual descrita em texto |
@@ -124,12 +147,13 @@ Recuperação: na inicialização, jobs em `preparing`/`processing` passam a `fa
 | updated_at | DATETIME |
 
 ### installed_models
+Uma linha por modelo do manifesto instalado (F03). O modelo só conta como instalado se a linha existir **e** todos os arquivos estiverem presentes com o tamanho fixado.
 | Coluna | Tipo |
 |---|---|
 | id | TEXT PK |
-| name, version | TEXT, UNIQUE(name, version) |
-| relative_path | TEXT |
-| sha256 | TEXT |
+| name, version | TEXT, UNIQUE(name, version) — `name` = id do manifesto (`htdemucs`…) |
+| relative_path | TEXT (`models/demucs`) |
+| sha256 | TEXT (hash combinado dos arquivos) |
 | size_bytes | INTEGER |
 | license | TEXT |
 | installed_at, verified_at | DATETIME |
@@ -149,4 +173,4 @@ Recuperação: na inicialização, jobs em `preparing`/`processing` passam a `fa
 
 ## Migrações
 
-`engines/ai-engine/musicallab_engine/db/migrations/versions/`. Revisões: `0001_initial`; `0002_import_and_markers` (F02: três colunas em `tracks`, tabela `markers`; aplicada sem perda sobre o banco da F01 em 2026-12-04). Toda mudança de modelo exige nova revisão e atualização deste documento.
+`engines/ai-engine/musicallab_engine/db/migrations/versions/`. Revisões: `0001_initial`; `0002_import_and_markers` (F02: três colunas em `tracks`, tabela `markers`; aplicada sem perda sobre o banco da F01 em 2026-12-04); `0003_separations` (F03: tabela `separations`, `tracks.separation_id`; aplicada sem perda sobre o banco da F02 em 2026-12-07). Toda mudança de modelo exige nova revisão e atualização deste documento.

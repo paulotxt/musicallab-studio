@@ -157,7 +157,7 @@ def test_corrupt_file_fails_without_leftovers(
     source.write_bytes(np.random.default_rng(1).integers(0, 256, 50_000, dtype=np.uint8).tobytes())
     project, job = _import_new(app, client, source)
     assert job["status"] == "failed"
-    assert "invÃ¡lido" in str(job["error_message"]) or "decodificar" in str(job["error_message"])
+    assert "inválido" in str(job["error_message"]) or "decodificar" in str(job["error_message"])
     assert client.get(f"/api/v1/projects/{project['id']}/tracks").json() == []
     project_dir = settings.projects_dir / project["id"]
     assert not (project_dir / ".staging").exists() and not (project_dir / "source").exists()
@@ -278,8 +278,8 @@ def test_markers_crud_and_cascade(client: TestClient) -> None:
     base = f"/api/v1/projects/{project['id']}/markers"
     first = client.post(base, json={"time_s": 12.5}).json()
     assert first["label"] == "Marcador 1"
-    second = client.post(base, json={"time_s": 3.0, "label": " RefrÃ£o "}).json()
-    assert second["label"] == "RefrÃ£o"
+    second = client.post(base, json={"time_s": 3.0, "label": " Refrão "}).json()
+    assert second["label"] == "Refrão"
     assert [m["time_s"] for m in client.get(base).json()] == [3.0, 12.5]
 
     moved = client.patch(f"/api/v1/markers/{first['id']}", json={"time_s": 1.0, "label": "Intro"})

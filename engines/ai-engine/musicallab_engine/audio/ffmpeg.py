@@ -155,14 +155,20 @@ class Cancelled(Exception):
 
 
 def _stream_pcm(
-    path: Path, sample_rate: int, should_stop: Callable[[], bool], chunk_samples: int = 1 << 16
+    path: Path,
+    sample_rate: int,
+    should_stop: Callable[[], bool],
+    chunk_samples: int = 1 << 16,
+    channels: int = 1,
 ) -> Iterator[np.ndarray]:
-    """Decodes to mono float32 at `sample_rate`, yielding chunks. Constant memory."""
+    """Decodes to interleaved float32 at `sample_rate` (`channels` channels: FFmpeg downmixes or
+    duplicates as needed), yielding whole frames. Constant memory."""
+    frame = 4 * channels
     with tempfile.TemporaryFile() as err:
         proc = subprocess.Popen(
             [
                 str(locate().ffmpeg), "-v", "error", "-nostdin", "-i", _input(path),
-                "-vn", "-ac", "1", "-ar", str(sample_rate), "-f", "f32le", "pipe:1",
+                "-vn", "-ac", str(channels), "-ar", str(sample_rate), "-f", "f32le", "pipe:1",
             ],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err, creationflags=_NO_WINDOW,
         )
@@ -172,11 +178,11 @@ def _stream_pcm(
             while True:
                 if should_stop():
                     raise Cancelled()
-                block = proc.stdout.read(chunk_samples * 4)
+                block = proc.stdout.read(chunk_samples * frame)
                 if not block:
                     break
                 block = pending + block
-                usable = len(block) - len(block) % 4
+                usable = len(block) - len(block) % frame
                 pending = block[usable:]
                 yield np.frombuffer(block[:usable], dtype="<f4")
             if proc.wait(timeout=30) != 0:
@@ -262,3 +268,81 @@ def transcode_to_flac(source: Path, destination: Path) -> None:
     if out.returncode != 0:
         lines = out.stderr.decode(errors="replace").strip().splitlines()
         raise FFmpegError(lines[-1] if lines else "transcode failed")
+
+
+def decode_pcm(
+    path: Path,
+    sample_rate: int,
+    channels: int,
+    duration_s: float,
+    *,
+    on_progress: Callable[[float], None] | None = None,
+    should_stop: Callable[[], bool] = lambda: False,
+) -> np.ndarray:
+    """Whole-file decode to float32, shape (channels, samples). Used as model input."""
+    expected = max(1.0, duration_s * sample_rate)
+    parts: list[np.ndarray] = []
+    frames = 0
+    for chunk in _stream_pcm(path, sample_rate, should_stop, chunk_samples=1 << 17, channels=channels):
+        parts.append(chunk)
+        frames += chunk.size // channels
+        if on_progress is not None:
+            on_progress(min(1.0, frames / expected))
+    if not parts:
+        raise FFmpegError("decoder produced no audio")
+    return np.ascontiguousarray(np.concatenate(parts).reshape(-1, channels).T)
+
+
+def encode_flac(
+    pcm: np.ndarray,
+    sample_rate: int,
+    destination: Path,
+    *,
+    out_sample_rate: int | None = None,
+    out_samples: int | None = None,
+    should_stop: Callable[[], bool] = lambda: False,
+) -> None:
+    """Encodes float32 PCM shaped (channels, samples) to 24-bit FLAC through a pipe.
+
+    With `out_sample_rate`, FFmpeg resamples; `out_samples` then pads/trims the result to an exact
+    length so it lines up sample-for-sample with the source it was derived from.
+    """
+    channels = int(pcm.shape[0])
+    filters: list[str] = []
+    if out_sample_rate and out_sample_rate != sample_rate:
+        filters.append(f"aresample={out_sample_rate}")
+    if out_samples is not None:
+        filters += [f"apad=whole_len={out_samples}", f"atrim=end_sample={out_samples}"]
+    args = [
+        str(locate().ffmpeg), "-v", "error", "-nostdin", "-y",
+        "-f", "f32le", "-ar", str(sample_rate), "-ac", str(channels), "-i", "pipe:0",
+    ]
+    if filters:
+        args += ["-af", ",".join(filters)]
+    args += ["-c:a", "flac", "-sample_fmt", "s32", "-bits_per_raw_sample", "24", _input(destination)]
+    interleaved = np.ascontiguousarray(pcm.T, dtype="<f4")
+    step = 1 << 17
+    with tempfile.TemporaryFile() as err:
+        proc = subprocess.Popen(
+            args, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=err, creationflags=_NO_WINDOW,
+        )
+        assert proc.stdin is not None
+        try:
+            try:
+                for start in range(0, interleaved.shape[0], step):
+                    if should_stop():
+                        raise Cancelled()
+                    proc.stdin.write(interleaved[start : start + step].tobytes())
+            finally:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+            if proc.wait(timeout=600) != 0:
+                err.seek(0)
+                lines = err.read().decode(errors="replace").strip().splitlines()
+                raise FFmpegError(lines[-1] if lines else "flac encode failed")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()

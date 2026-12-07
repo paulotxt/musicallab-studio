@@ -8,10 +8,12 @@ import { formatBytes } from "../../lib/format";
 import { useEngineStore } from "../../stores/engineStore";
 import { useNavStore } from "../../stores/navStore";
 import { useProjectsStore } from "../../stores/projectsStore";
+import { useSeparationStore } from "../../stores/separationStore";
 import { useStudioStore } from "../../stores/studioStore";
 import { ImportButton } from "../import/ImportControls";
 import { MarkersPanel } from "./MarkersPanel";
 import { SHORTCUTS, useStudioShortcuts } from "./shortcuts";
+import { StemsPanel } from "./StemsPanel";
 import { TransportBar } from "./TransportBar";
 import { Waveform } from "./Waveform";
 
@@ -93,6 +95,9 @@ export function StudioScreen() {
   }, [projectId, engineReady, open, reset]);
 
   useEffect(() => audioEngine.on("loop", syncLoopFromEngine), [syncLoopFromEngine]);
+  useEffect(() => {
+    if (engineReady && useSeparationStore.getState().models.length === 0) void useSeparationStore.getState().loadModels();
+  }, [engineReady]);
   useStudioShortcuts(status === "ready");
 
   if (!projectId || status === "empty") return <EmptyStudio engineReady={engineReady} />;
@@ -139,6 +144,7 @@ export function StudioScreen() {
           )}
         </section>
         <aside className="flex w-72 shrink-0 flex-col gap-4 overflow-y-auto border-l border-border py-3">
+          {status === "ready" && <StemsPanel />}
           <MarkersPanel />
           <div>
             <h3 className="px-2 pb-2 text-xs font-semibold tracking-wider text-text-muted uppercase">Arquivo</h3>

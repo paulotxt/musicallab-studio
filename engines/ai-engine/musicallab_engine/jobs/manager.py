@@ -3,6 +3,10 @@ recovery of jobs interrupted by a crash.
 
 Job handlers are registered per job_type by the feature that owns them (separation in Phase 03,
 analysis in Phases 05/06). Progress is only reported by handlers from real measurements.
+
+Two queues: "default" (I/O-bound work such as imports and downloads, a few workers) and "gpu"
+(model inference, exactly one worker so two separations never compete for VRAM). A job waiting
+for the GPU stays `pending` until the worker picks it up.
 """
 
 from __future__ import annotations
@@ -12,7 +16,7 @@ import logging
 import threading
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
@@ -77,20 +81,27 @@ class JobContext:
 JobHandler = Callable[[JobContext], str | None]
 """A handler returns the relative result path (or None) and raises on failure."""
 
+Queue = Literal["default", "gpu"]
+
 
 class JobManager:
     def __init__(self, session_factory: sessionmaker[Session], max_workers: int = 2) -> None:
         self.session_factory = session_factory
         self._handlers: dict[str, JobHandler] = {}
-        self._executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="mlab-job")
+        self._queues: dict[str, Queue] = {}
+        self._executors: dict[Queue, ThreadPoolExecutor] = {
+            "default": ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="mlab-job"),
+            "gpu": ThreadPoolExecutor(max_workers=1, thread_name_prefix="mlab-gpu"),
+        }
         self._futures: dict[str, Future[None]] = {}
         self._lock = threading.Lock()
 
     # -- registration -------------------------------------------------------------------
-    def register(self, job_type: str, handler: JobHandler) -> None:
+    def register(self, job_type: str, handler: JobHandler, queue: Queue = "default") -> None:
         if job_type in self._handlers:
             raise ValueError(f"handler already registered for {job_type}")
         self._handlers[job_type] = handler
+        self._queues[job_type] = queue
 
     @property
     def job_types(self) -> list[str]:
@@ -117,15 +128,18 @@ class JobManager:
     def resume_pending(self) -> int:
         """Re-dispatches pending jobs whose type has a registered handler."""
         with self.session_factory() as session:
-            pending = session.scalars(
-                select(ProcessingJob.id).where(ProcessingJob.status == JobStatus.PENDING)
+            pending = session.execute(
+                select(ProcessingJob.id, ProcessingJob.job_type)
+                .where(ProcessingJob.status == JobStatus.PENDING)
+                .order_by(ProcessingJob.created_at)
             ).all()
-        for job_id in pending:
-            self._dispatch(job_id)
+        for job_id, job_type in pending:
+            self._dispatch(job_id, job_type)
         return len(pending)
 
     def shutdown(self, wait: bool = False) -> None:
-        self._executor.shutdown(wait=wait, cancel_futures=True)
+        for executor in self._executors.values():
+            executor.shutdown(wait=wait, cancel_futures=True)
 
     # -- operations ---------------------------------------------------------------------
     def submit(self, job_type: str, params: dict[str, Any], project_id: str | None = None) -> str:
@@ -141,7 +155,7 @@ class JobManager:
             session.add(job)
             session.flush()
             job_id = job.id
-        self._dispatch(job_id)
+        self._dispatch(job_id, job_type)
         return job_id
 
     def request_cancel(self, job_id: str) -> None:
@@ -163,8 +177,9 @@ class JobManager:
             future.result(timeout=timeout)
 
     # -- internals ----------------------------------------------------------------------
-    def _dispatch(self, job_id: str) -> None:
-        future = self._executor.submit(self._run, job_id)
+    def _dispatch(self, job_id: str, job_type: str) -> None:
+        executor = self._executors[self._queues.get(job_type, "default")]
+        future = executor.submit(self._run, job_id)
         with self._lock:
             self._futures[job_id] = future
         future.add_done_callback(lambda _f, jid=job_id: self._forget(jid))

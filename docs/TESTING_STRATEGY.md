@@ -7,7 +7,7 @@
 | Motor Python | pytest + httpx | `engines/ai-engine/tests/` | `npm run test:engine` |
 | UI | Vitest + Testing Library (jsdom) | `apps/desktop/src/**/*.test.ts(x)` | `npm run test:ui` |
 | Rust | `cargo test` | `apps/desktop/src-tauri/src/` | `npm run test:rust` |
-| Integração entre motores | pytest (subprocesso real) e `cargo test` (`real_engine_lifecycle`, Rust supervisionando o motor real) | `engines/ai-engine/tests/test_process_lifecycle.py`, `src-tauri/src/engine/supervisor.rs` ; app real dirigido por CDP: `tests/integration/phase02_acceptance.py` | `npm run test:engine`, `npm run test:rust` |
+| Integração entre motores | pytest (subprocesso real) e `cargo test` (`real_engine_lifecycle`, Rust supervisionando o motor real) | `engines/ai-engine/tests/test_process_lifecycle.py`, `src-tauri/src/engine/supervisor.rs` ; app real dirigido por CDP: `tests/integration/phase02_acceptance.py`, `tests/integration/phase03_acceptance.py` | `npm run test:engine`, `npm run test:rust` |
 
 `npm test` roda motor + UI + Rust.
 
@@ -38,13 +38,25 @@
 - UI (Vitest): matemática do transporte (âncora, fim, loop com volta); `AudioEngine` contra um grafo Web Audio falso com relógio controlável (offsets de `start`, pontos de loop, seek, fim, ganho); `EngineMediaAdapter` (eventos, `readyState`, seek); atalhos; caminhos de arquivos do projeto (sem `..`); validação do arquivo de picos.
 - **No app real** (critério de aceitação): script CDP que dirige o WebView2 com eventos de entrada *confiáveis* (`Input.dispatchMouseEvent`/`dispatchKeyEvent`), para que o `AudioContext` receba um gesto de usuário real. Importa uma música, confere que o `AudioContext` está `running`, que a posição avança com o relógio, que o pico do master (AnalyserNode) é > 0,05 durante a reprodução, clique na waveform, ←/→, Home, seleção arrastando, loop com volta, marcador, zoom e o caminho ALAC → FLAC. Em desenvolvimento o app expõe `window.__mlabDev` (importar pelo mesmo store do diálogo/arrastar e ler o `AudioEngine`); o bloco é removido do build de produção (`import.meta.env.DEV`). O diálogo nativo de arquivo e o arrastar do Explorer são eventos do sistema operacional e são conferidos manualmente. Script: `tests/integration/phase02_acceptance.py` (gera o áudio de teste sozinho; instruções no cabeçalho).
 
+## Fase 03 — o que é testado
+
+- Motor (`tests/test_separation.py`; o pytest **nunca** acessa a rede):
+  - manifesto: todo arquivo é HTTPS no host oficial, com SHA-256 completo cujo prefixo bate com o nome do arquivo;
+  - download com servidor falso: instala e verifica; recusa SHA errado, conteúdo maior que o fixado, `Content-Length` errado, download incompleto, host não permitido e `http://` (também em redirecionamento); cancelamento e falta de espaço não deixam arquivos; remoção;
+  - adulteração de um peso instalado é detectada antes da carga;
+  - carregador seguro: restaura um HTDemucs pequeno de pesos aleatórios salvo no formato do Demucs (com escalares numpy nas métricas) e **recusa** um pickle que executaria `os.system`;
+  - separação por segmentos com o pool próprio = `apply_model` do Demucs (diferença < 1e-5), progresso 1…N sem saltos, N = número de segmentos; bag de 2 modelos conta 2 passadas; cancelamento entre segmentos;
+  - job ponta a ponta com modelo falso (stems = frações conhecidas do original): 4 FLAC com o mesmo número de amostras do original e soma igual ao original (erro < 1e-4); cache no mesmo projeto (200 sem job), reaproveitamento entre projetos (`device = cache`, mesmos hashes); exclusão; ganho anti-clipping registrado e reversível; original a 48 kHz gera stems a 48 kHz com o mesmo número de amostras (±1); falta de VRAM cai para CPU; cancelamento não deixa stems, staging nem linhas; pré-condições (sem música, modelo não instalado, id inválido) e chave de cache;
+  - fila de GPU nunca roda dois jobs ao mesmo tempo;
+  - opcional: `MLAB_TEST_MODELS_DIR` apontando para pesos reais roda o `htdemucs` de verdade (10 s, resíduo da soma < 0,2).
+- UI (Vitest): todas as camadas começam no mesmo `when`/offset; trocar o modo não recria fontes; adicionar stems tocando reinicia tudo junto; `layerLevels` (modos, toggles, `1/output_gain`).
+- **No app real** (`tests/integration/phase03_acceptance.py`, CDP com eventos confiáveis): baixa os três modelos pela tela (cancelamento de download incluído), separa pelo botão na GPU com progresso por segmento, confere o cache, cancela uma separação de 3 min no meio, separa em 6 stems e, no Studio, confere número de amostras, atraso 0 pela correlação cruzada, resíduo da soma, sinal saindo nos modos Stems / Solo / Original e posição avançando sem reinícios. `--song CAMINHO` usa uma música real.
+
 ## Fases seguintes
 
 | Recurso | Teste |
 |---|---|
-| Sincronização | Soma dos stems ≈ original (erro RMS abaixo do limite); offset entre stems = 0 amostras |
-| Separação | Música de teste curta com licença livre; stems com duração idêntica à do original |
-| Mute/solo/volume | Testes do grafo Web Audio com `OfflineAudioContext` |
+| Mute/solo/volume (mixer F04) | Testes do grafo Web Audio com `OfflineAudioContext` |
 | Velocidade/tom | Duração esperada após stretch; pitch medido por autocorrelação |
 | BPM/acordes | Sinais sintéticos com BPM e progressão conhecidos |
 | Exportação | ffprobe do arquivo exportado: formato, taxa, canais, duração |

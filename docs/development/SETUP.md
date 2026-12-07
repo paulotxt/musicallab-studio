@@ -24,7 +24,7 @@ npm install
 ```
 
 ```powershell
-engines\ai-engine\.venv\Scripts\python.exe -m pip install -r engines\ai-engine\requirements.lock
+engines\ai-engine\.venv\Scripts\python.exe -m pip install --no-deps -r engines\ai-engine\requirements.lock
 ```
 
 ```powershell
@@ -38,6 +38,8 @@ powershell -ExecutionPolicy Bypass -File infrastructure\scripts\setup-ffmpeg-dev
 ```
 
 Esse FFmpeg é GPL e serve só para desenvolvimento (ver `LICENSE_AUDIT.md`). O motor também aceita `MLAB_FFMPEG_DIR`.
+
+O `requirements.lock` fixa todas as dependências, inclusive as transitivas; por isso `--no-deps` (o Demucs 4.0.1 declara `lameenc` e outra versão do torchaudio, que não usamos). Os pesos dos modelos **não** são instalados aqui: baixe pela tela Separação do app (ou rode `tests/integration/phase03_acceptance.py`, que baixa os três).
 
 O `requirements.lock` inclui PyTorch com CUDA 13.0. Para instalar só o PyTorch:
 

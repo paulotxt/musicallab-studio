@@ -22,6 +22,8 @@ export interface Storage {
   app_data_bytes: number;
   /** WebView2 browser profile inside the data dir; not user data. */
   webview_cache_bytes: number;
+  /** Downloaded AI model weights (<data_dir>/models). */
+  models_bytes: number;
 }
 
 export interface Project {
@@ -81,6 +83,46 @@ export interface AudioFormat {
 export interface ImportResult {
   project: Project;
   job: Job;
+}
+
+/** An AI model from the engine's pinned manifest (ADR-013). */
+export interface AiModel {
+  id: string;
+  family: string;
+  name: string;
+  description: string;
+  version: string;
+  license: string;
+  recommended: boolean;
+  sources: string[];
+  size_bytes: number;
+  installed: boolean;
+  installed_at: IsoDateTime | null;
+  /** Active download job, if any. */
+  download_job: Job | null;
+}
+
+export interface Separation {
+  id: string;
+  project_id: string;
+  source_track_id: string;
+  model_id: string;
+  model_version: string;
+  /** "cuda" | "cpu" | "cache" (stems copied from an identical earlier separation). */
+  device: string;
+  processing_s: number;
+  /** Linear gain applied to the stem files to avoid clipping; playback multiplies by 1/output_gain. */
+  output_gain: number;
+  params: Record<string, unknown>;
+  created_at: IsoDateTime;
+  /** In the model's stem order. */
+  stems: Track[];
+}
+
+/** Either a job was started, or an identical separation already existed (no job). */
+export interface SeparateResult {
+  job: Job | null;
+  separation: Separation | null;
 }
 
 export type JobStatus = "pending" | "preparing" | "processing" | "completed" | "failed" | "cancelled";

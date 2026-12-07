@@ -1,9 +1,9 @@
-// Single-song playback engine (Phase 02). One AudioContext, one decoded AudioBuffer, one
-// AudioBufferSourceNode per play segment (sources are one-shot by Web Audio design), a master
-// GainNode for volume/mute. The audio clock (AudioContext.currentTime) is the only time source;
-// the UI reads positions from it and never drives timing with setTimeout/setInterval.
-//
-// Phase 04 extends this to N synchronized stem sources sharing the same anchor (ADR-011).
+// Playback engine. One AudioContext and a master GainNode for volume/mute. Each loaded layer
+// (the original song, then optionally one per stem, Phase 03) has its own AudioBuffer and GainNode.
+// Every play segment starts one AudioBufferSourceNode per layer with the SAME `when` and offset,
+// so the layers stay sample-aligned; switching what is heard only changes layer gains, never
+// restarts sources. The audio clock (AudioContext.currentTime) is the only time source; the UI
+// reads positions from it and never drives timing with setTimeout/setInterval (ADR-011).
 
 import {
   clampTime,
@@ -20,12 +20,22 @@ export type AudioEngineEvent = "load" | "play" | "pause" | "seek" | "timeupdate"
 
 type Listener = () => void;
 
+export const ORIGINAL_LAYER = "original";
+
+interface Layer {
+  buffer: AudioBuffer;
+  gain: GainNode;
+  /** Target gain (0 = silent). */
+  level: number;
+  source: AudioBufferSourceNode | null;
+}
+
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private analyser: AnalyserNode | null = null;
-  private buffer: AudioBuffer | null = null;
-  private source: AudioBufferSourceNode | null = null;
+  private layers = new Map<string, Layer>();
+  private playingSources = false;
   private state: TransportState = initialState(0);
   private listeners = new Map<AudioEngineEvent, Set<Listener>>();
   private frame = 0;
@@ -58,20 +68,73 @@ export class AudioEngine {
     return this.ctx;
   }
 
-  /** Decodes encoded audio bytes (mp3/wav/flac/ogg/aac). Replaces any loaded song. */
+  /** Decodes encoded audio bytes (mp3/wav/flac/ogg/aac). Replaces any loaded song and stems. */
   async load(encoded: ArrayBuffer): Promise<void> {
     this.unload();
     const buffer = await this.context().decodeAudioData(encoded);
-    this.buffer = buffer;
+    this.layers.set(ORIGINAL_LAYER, this.makeLayer(buffer, 1));
     this.state = initialState(buffer.duration);
     this.emit("load");
     this.emit("timeupdate");
   }
 
+  /**
+   * Adds stem layers (silent until `setLayerLevels`). Decoding happens first; the layers are
+   * swapped in together, and if playing, all sources restart at the current position so the new
+   * layers share the anchor of the others.
+   */
+  async loadStems(stems: { name: string; encoded: ArrayBuffer }[]): Promise<void> {
+    if (!this.layers.has(ORIGINAL_LAYER)) throw new Error("Carregue a música antes dos stems");
+    const ctx = this.context();
+    const decoded = await Promise.all(stems.map(async (s) => ({ name: s.name, buffer: await ctx.decodeAudioData(s.encoded) })));
+    const wasPlaying = this.state.playing;
+    const position = this.position;
+    if (wasPlaying) this.stopSources();
+    this.removeStemLayers();
+    for (const { name, buffer } of decoded) {
+      if (name === ORIGINAL_LAYER) throw new Error("Nome de stem reservado");
+      this.layers.set(name, this.makeLayer(buffer, 0));
+    }
+    if (wasPlaying) this.startSources(position);
+    this.emit("load");
+  }
+
+  unloadStems(): void {
+    const wasPlaying = this.state.playing;
+    const position = this.position;
+    if (wasPlaying) this.stopSources();
+    this.removeStemLayers();
+    if (wasPlaying) this.startSources(position);
+  }
+
+  /** Sets the gain of each named layer (0 = silent); layers not listed keep their level. */
+  setLayerLevels(levels: Record<string, number>): void {
+    for (const [name, level] of Object.entries(levels)) {
+      const layer = this.layers.get(name);
+      if (!layer) continue;
+      layer.level = Math.max(0, level);
+      if (this.ctx) layer.gain.gain.setTargetAtTime(layer.level, this.ctx.currentTime, 0.005);
+    }
+  }
+
+  get layerNames(): string[] {
+    return [...this.layers.keys()];
+  }
+
+  layerLevel(name: string): number | null {
+    return this.layers.get(name)?.level ?? null;
+  }
+
+  /** Decoded buffer of a layer (in-app verification: alignment/sum checks). */
+  layerBuffer(name: string): AudioBuffer | null {
+    return this.layers.get(name)?.buffer ?? null;
+  }
+
   unload(): void {
-    this.stopSource();
+    this.stopSources();
     this.stopTicker();
-    this.buffer = null;
+    for (const layer of this.layers.values()) layer.gain.disconnect();
+    this.layers.clear();
     this.state = initialState(0);
   }
 
@@ -87,7 +150,7 @@ export class AudioEngine {
 
   // -- getters ------------------------------------------------------------------------------
   get loaded(): boolean {
-    return this.buffer !== null;
+    return this.layers.has(ORIGINAL_LAYER);
   }
   get duration(): number {
     return this.state.duration;
@@ -108,18 +171,18 @@ export class AudioEngine {
     return this._muted;
   }
   get sampleRate(): number | null {
-    return this.buffer?.sampleRate ?? null;
+    return this.layers.get(ORIGINAL_LAYER)?.buffer.sampleRate ?? null;
   }
 
   // -- transport ----------------------------------------------------------------------------
   async play(): Promise<void> {
-    if (!this.buffer || this.state.playing) return;
+    if (!this.loaded || this.state.playing) return;
     const ctx = this.context();
     if (ctx.state === "suspended") await ctx.resume();
     let from = this.state.anchorPosition;
     if (from >= this.state.duration) from = 0; // play after the end restarts
     if (this.state.loop && !isInsideLoop(from, this.state.loop)) from = this.state.loop.start;
-    this.startSource(from);
+    this.startSources(from);
     this.emit("play");
     this.startTicker();
   }
@@ -127,7 +190,7 @@ export class AudioEngine {
   pause(): void {
     if (!this.state.playing) return;
     const position = this.position;
-    this.stopSource();
+    this.stopSources();
     this.state = { ...this.state, playing: false, anchorPosition: position };
     this.stopTicker();
     this.emit("pause");
@@ -142,7 +205,7 @@ export class AudioEngine {
   /** Pause and return to the loop start (if looping) or to 0. */
   stop(): void {
     const wasPlaying = this.state.playing;
-    this.stopSource();
+    this.stopSources();
     this.stopTicker();
     this.state = { ...this.state, playing: false, anchorPosition: this.state.loop?.start ?? 0 };
     if (wasPlaying) this.emit("pause");
@@ -152,15 +215,15 @@ export class AudioEngine {
 
   /** Seeking outside an active loop turns the loop off (the region itself stays in the UI). */
   seek(time: number): void {
-    if (!this.buffer) return;
+    if (!this.loaded) return;
     const target = clampTime(time, this.state.duration);
     if (this.state.loop && !isInsideLoop(target, this.state.loop)) {
       this.state = { ...this.state, loop: null };
       this.emit("loop");
     }
     if (this.state.playing) {
-      this.stopSource();
-      this.startSource(target);
+      this.stopSources();
+      this.startSources(target);
     } else {
       this.state = { ...this.state, anchorPosition: target };
     }
@@ -179,8 +242,8 @@ export class AudioEngine {
     this.state = { ...this.state, loop: next };
     if (this.state.playing) {
       const from = next && !isInsideLoop(position, next) ? next.start : position;
-      this.stopSource();
-      this.startSource(from);
+      this.stopSources();
+      this.startSources(from);
     } else if (next && !isInsideLoop(position, next)) {
       this.state = { ...this.state, anchorPosition: next.start };
       this.emit("seek");
@@ -231,40 +294,67 @@ export class AudioEngine {
     this.master.gain.setTargetAtTime(target, this.ctx.currentTime, 0.01);
   }
 
-  private startSource(from: number): void {
+  private makeLayer(buffer: AudioBuffer, level: number): Layer {
     const ctx = this.context();
-    if (!this.buffer || !this.master) return;
-    const source = ctx.createBufferSource();
-    source.buffer = this.buffer;
-    const { loop } = this.state;
-    if (loop) {
-      source.loop = true;
-      source.loopStart = loop.start;
-      source.loopEnd = loop.end;
+    const gain = ctx.createGain();
+    gain.gain.value = level;
+    if (this.master) gain.connect(this.master);
+    return { buffer, gain, level, source: null };
+  }
+
+  private removeStemLayers(): void {
+    for (const [name, layer] of [...this.layers]) {
+      if (name === ORIGINAL_LAYER) continue;
+      layer.gain.disconnect();
+      this.layers.delete(name);
     }
-    source.connect(this.master);
-    source.onended = () => {
-      if (this.source !== source) return; // replaced by seek/loop change/pause
-      this.source = null;
-      this.finish();
-    };
+  }
+
+  private startSources(from: number): void {
+    const ctx = this.context();
+    const original = this.layers.get(ORIGINAL_LAYER);
+    if (!original || !this.master) return;
+    const { loop } = this.state;
+    // One `when` for every layer: the sources start on the same audio frame.
     const when = ctx.currentTime;
-    source.start(when, from);
-    this.source = source;
+    for (const [name, layer] of this.layers) {
+      const source = ctx.createBufferSource();
+      source.buffer = layer.buffer;
+      if (loop) {
+        source.loop = true;
+        source.loopStart = loop.start;
+        source.loopEnd = loop.end;
+      }
+      source.connect(layer.gain);
+      if (name === ORIGINAL_LAYER) {
+        source.onended = () => {
+          if (layer.source !== source) return; // replaced by seek/loop change/pause
+          this.stopSources();
+          this.finish();
+        };
+      }
+      source.start(when, Math.min(from, layer.buffer.duration));
+      layer.source = source;
+    }
+    this.playingSources = true;
     this.state = { ...this.state, playing: true, anchorPosition: from, anchorClock: when };
   }
 
-  private stopSource(): void {
-    const source = this.source;
-    this.source = null;
-    if (!source) return;
-    source.onended = null;
-    try {
-      source.stop();
-    } catch {
-      // already stopped
+  private stopSources(): void {
+    if (!this.playingSources) return;
+    this.playingSources = false;
+    for (const layer of this.layers.values()) {
+      const source = layer.source;
+      layer.source = null;
+      if (!source) continue;
+      source.onended = null;
+      try {
+        source.stop();
+      } catch {
+        // already stopped
+      }
+      source.disconnect();
     }
-    source.disconnect();
   }
 
   private finish(): void {
@@ -279,7 +369,7 @@ export class AudioEngine {
     const tick = () => {
       if (!this.state.playing) return;
       if (reachedEnd(this.state, this.ctx?.currentTime ?? 0)) {
-        this.stopSource();
+        this.stopSources();
         this.finish();
         return;
       }

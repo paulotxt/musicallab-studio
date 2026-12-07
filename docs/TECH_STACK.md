@@ -35,8 +35,8 @@ Versões registradas na máquina de desenvolvimento em 2026-12-04. As versões e
 | API | FastAPI + Uvicorn + Pydantic 2 |
 | Banco | SQLite (WAL) + SQLAlchemy 2 + Alembic |
 | Sistema | psutil (CPU, RAM, disco, PID pai) |
-| IA | PyTorch 2.14.1+cu130, **validado** em 2026-12-04: `cuda_available` e `cuda_functional` verdadeiros na RTX 4060. Demucs [F03] |
-| Atenção | O pip instalou torchaudio 2.11.0, que não acompanha a versão do torch (2.14.1). Validar com o Demucs na Fase 03 antes de fixar as versões |
+| IA | PyTorch 2.14.1+cu130, **validado** em 2026-12-04: `cuda_available` e `cuda_functional` verdadeiros na RTX 4060. Demucs 4.0.1 (F03), instalado com `--no-deps` (ver `requirements.lock`) |
+| Atenção | torchaudio 2.11.0 não acompanha o torch 2.14.1. O caminho de separação o importa (via openunmix/Demucs) e funcionou na GPU e na CPU nos testes da F03, mas não chama operações do torchaudio diretamente. Reavaliar ao atualizar o torch |
 | Análise | NumPy, SciPy, librosa [F05/F06] |
 | Áudio offline | FFmpeg via subprocesso com argumentos fixos [F02] |
 | Testes | pytest + httpx |

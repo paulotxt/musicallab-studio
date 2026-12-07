@@ -88,6 +88,7 @@ class Track(Base):
     __table_args__ = (
         CheckConstraint("kind IN ('original','stem','mix')", name="ck_tracks_kind"),
         Index("ix_tracks_project_id", "project_id"),
+        Index("ix_tracks_separation_id", "separation_id"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
@@ -107,6 +108,44 @@ class Track(Base):
     duration_s: Mapped[float | None] = mapped_column(Float, nullable=True)
     size_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Stems only: the separation that produced the track (removing it removes its stems).
+    separation_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("separations.id", ondelete="CASCADE", use_alter=True, name="fk_tracks_separation_id"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utcnow)
+
+
+class Separation(Base):
+    """A completed source separation. `cache_key` identifies the exact input (SHA-256 of the
+    original), model weights, parameters and code version, so an identical request is served from
+    disk instead of running the model again."""
+
+    __tablename__ = "separations"
+    __table_args__ = (
+        Index("ix_separations_project_id", "project_id"),
+        Index("ix_separations_cache_key", "cache_key"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    project_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    source_track_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("tracks.id", ondelete="CASCADE"), nullable=False
+    )
+    model_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    model_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    model_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    params_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    cache_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    relative_dir: Mapped[str] = mapped_column(Text, nullable=False)
+    device: Mapped[str] = mapped_column(String(16), nullable=False)
+    processing_s: Mapped[float] = mapped_column(Float, nullable=False)
+    # Linear gain applied to every stem to avoid clipping in the 24-bit files (1.0 = none);
+    # playback multiplies by 1/output_gain to restore the original level.
+    output_gain: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utcnow)
 
 

@@ -19,11 +19,15 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-ml = ["torch", "torchaudio"]
+# demucs is installed with --no-deps (see requirements.lock); listed for documentation.
+ml = ["torch", "torchaudio", "demucs==4.0.1", "einops", "julius", "openunmix", "dora-search", "omegaconf", "pyyaml"]
 dev = ["pytest>=8", "httpx>=0.27"]
 
 [tool.setuptools.packages.find]
 include = ["musicallab_engine*"]
+
+[tool.setuptools.package-data]
+musicallab_engine = ["ai_models/manifest.json", "db/migrations/*.py", "db/migrations/versions/*.py", "db/migrations/*.ini"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -38,12 +38,18 @@ class FakeContext {
   state: AudioContextState = "running";
   destination = {};
   sources: FakeSource[] = [];
-  gain = { gain: new FakeParam(), connect() {} };
+  gains: { gain: FakeParam; connect(): void; disconnect(): void }[] = [];
   constructor() {
     FakeContext.last = this;
   }
+  /** The master gain (created first); layer gains follow. */
+  get gain() {
+    return this.gains[0]!;
+  }
   createGain() {
-    return this.gain;
+    const g = { gain: new FakeParam(), connect() {}, disconnect() {} };
+    this.gains.push(g);
+    return g;
   }
   createBufferSource() {
     const s = new FakeSource();
@@ -186,5 +192,42 @@ describe("EngineMediaAdapter", () => {
     events.length = 0;
     await engine.play();
     expect(events).toEqual([]);
+  });
+
+  it("starts every stem layer on the same audio frame and offset", async () => {
+    await engine.loadStems([
+      { name: "vocals", encoded: new ArrayBuffer(8) },
+      { name: "drums", encoded: new ArrayBuffer(8) },
+    ]);
+    expect(engine.layerNames).toEqual(["original", "vocals", "drums"]);
+    ctx().currentTime = 3;
+    engine.seek(12);
+    await engine.play();
+    const started = ctx().sources.slice(-3).map((s) => s.started);
+    expect(started).toEqual([
+      { when: 3, offset: 12 },
+      { when: 3, offset: 12 },
+      { when: 3, offset: 12 },
+    ]);
+    // Changing what is heard does not restart sources.
+    const before = ctx().sources.length;
+    engine.setLayerLevels({ original: 0, vocals: 1, drums: 0 });
+    expect(ctx().sources.length).toBe(before);
+    expect(engine.layerLevel("vocals")).toBe(1);
+    expect(engine.layerLevel("original")).toBe(0);
+  });
+
+  it("adding stems while playing restarts all layers at the current position", async () => {
+    ctx().currentTime = 1;
+    await engine.play();
+    ctx().currentTime = 4;
+    await engine.loadStems([{ name: "bass", encoded: new ArrayBuffer(8) }]);
+    const [a, b] = ctx().sources.slice(-2);
+    expect(a?.started).toEqual({ when: 4, offset: 3 });
+    expect(b?.started).toEqual({ when: 4, offset: 3 });
+    expect(engine.layerLevel("bass")).toBe(0); // silent until a listening mode enables it
+    engine.unloadStems();
+    expect(engine.layerNames).toEqual(["original"]);
+    expect(ctx().sources.at(-1)?.started).toEqual({ when: 4, offset: 3 });
   });
 });

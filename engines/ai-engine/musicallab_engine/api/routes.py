@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from musicallab_engine import API_VERSION, __version__
@@ -27,23 +27,32 @@ from musicallab_engine.api.schemas import (
     MarkerCreate,
     MarkerOut,
     MarkerUpdate,
+    ModelOut,
     ProjectCreate,
     ProjectOut,
     ProjectUpdate,
+    SeparateIn,
+    SeparateOut,
+    SeparationOut,
     SettingIn,
     SettingOut,
     StorageOut,
     TrackOut,
 )
+from musicallab_engine.ai_models import catalog
+from musicallab_engine.ai_models.downloader import JOB_TYPE as DOWNLOAD_JOB_TYPE
+from musicallab_engine.ai_models.downloader import is_installed
 from musicallab_engine.audio import formats
 from musicallab_engine.audio.importer import JOB_TYPE as IMPORT_JOB_TYPE
 from musicallab_engine.config import Settings
 from musicallab_engine.db.models import (
     ACTIVE_JOB_STATUSES,
+    InstalledModel,
     JobStatus,
     Marker,
     ProcessingJob,
     Project,
+    Separation,
     Setting,
     Track,
     utcnow,
@@ -51,6 +60,7 @@ from musicallab_engine.db.models import (
 from musicallab_engine.hardware import HardwareReport, detect_hardware
 from musicallab_engine.jobs import JobAlreadyFinished, JobManager, JobNotFound
 from musicallab_engine.security import InvalidSourcePath, validate_source_path
+from musicallab_engine.separation import job as separation_job
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +118,7 @@ def storage(settings: SettingsDep) -> StorageOut:
         disk_free_bytes=usage.free,
         app_data_bytes=_dir_size(settings.data_dir, frozenset({WEBVIEW_CACHE_DIRNAME})),
         webview_cache_bytes=_dir_size(settings.data_dir / WEBVIEW_CACHE_DIRNAME),
+        models_bytes=_dir_size(settings.models_dir),
     )
 
 
@@ -208,7 +219,7 @@ def delete_project(
             manager.wait(job_id, timeout=15)
         except (JobNotFound, JobAlreadyFinished):
             pass
-        except Exception:  # noqa: BLE001 â€” a slow job must not block deletion
+        except Exception:  # noqa: BLE001 — a slow job must not block deletion
             logger.warning("Job %s did not stop within the timeout", job_id)
     with factory.begin() as session:
         project = session.get(Project, project_id)
@@ -230,12 +241,12 @@ def _validated_source(raw: str) -> Path:
 
 def _project_name_from_file(path: Path) -> str:
     name = "".join(ch for ch in path.stem if ord(ch) >= 32).strip()[:200]
-    return name or "MÃºsica importada"
+    return name or "Música importada"
 
 
 def _ensure_importable(session: Session, project_id: str) -> None:
     if _original_track(session, project_id) is not None:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Este projeto jÃ¡ tem uma mÃºsica importada")
+        raise HTTPException(status.HTTP_409_CONFLICT, "Este projeto já tem uma música importada")
     running = session.scalar(
         select(ProcessingJob.id).where(
             ProcessingJob.project_id == project_id,
@@ -244,7 +255,7 @@ def _ensure_importable(session: Session, project_id: str) -> None:
         )
     )
     if running is not None:
-        raise HTTPException(status.HTTP_409_CONFLICT, "JÃ¡ existe uma importaÃ§Ã£o em andamento")
+        raise HTTPException(status.HTTP_409_CONFLICT, "Já existe uma importação em andamento")
 
 
 def _job_out(factory: sessionmaker[Session], job_id: str) -> JobOut:
@@ -346,6 +357,151 @@ def update_marker(marker_id: str, body: MarkerUpdate, session: SessionDep) -> Ma
 def delete_marker(marker_id: str, session: SessionDep) -> Response:
     session.delete(_get_marker(session, marker_id))
     session.flush()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# -- AI models -----------------------------------------------------------------------
+def _active_job(session: Session, job_type: str, **params: str) -> ProcessingJob | None:
+    """Active job of a type whose params contain all the given key/values."""
+    for job in session.scalars(
+        select(ProcessingJob)
+        .where(ProcessingJob.job_type == job_type, ProcessingJob.status.in_(list(ACTIVE_JOB_STATUSES)))
+        .order_by(ProcessingJob.created_at)
+    ):
+        job_params = json.loads(job.params_json)
+        if all(job_params.get(k) == v for k, v in params.items()):
+            return job
+    return None
+
+
+def _spec_or_404(model_id: str) -> catalog.ModelSpec:
+    spec = catalog.get_spec(model_id)
+    if spec is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Model not found")
+    return spec
+
+
+def _model_out(session: Session, settings: Settings, spec: catalog.ModelSpec) -> ModelOut:
+    row = is_installed(session, spec)
+    installed = row is not None and catalog.files_present(settings.models_dir, spec)
+    job = _active_job(session, DOWNLOAD_JOB_TYPE, model_id=spec.id)
+    return ModelOut(
+        id=spec.id, family=spec.family, name=spec.name, description=spec.description,
+        version=spec.version, license=spec.license, recommended=spec.recommended,
+        sources=list(spec.sources), size_bytes=spec.size_bytes, installed=installed,
+        installed_at=row.installed_at if row is not None and installed else None,
+        download_job=JobOut.model_validate(job) if job is not None else None,
+    )
+
+
+@router.get("/models", response_model=list[ModelOut])
+def list_models(session: SessionDep, settings: SettingsDep) -> list[ModelOut]:
+    return [_model_out(session, settings, spec) for spec in catalog.manifest().models.values()]
+
+
+@router.post("/models/{model_id}/download", response_model=JobOut, status_code=status.HTTP_202_ACCEPTED)
+def download_model(
+    model_id: str, request: Request, settings: SettingsDep, manager: JobManagerDep
+) -> JobOut:
+    spec = _spec_or_404(model_id)
+    factory: sessionmaker[Session] = request.app.state.session_factory
+    with factory() as session:
+        if is_installed(session, spec) is not None and catalog.files_present(settings.models_dir, spec):
+            raise HTTPException(status.HTTP_409_CONFLICT, "Modelo já instalado")
+        if _active_job(session, DOWNLOAD_JOB_TYPE, model_id=spec.id) is not None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Download já em andamento")
+    job_id = manager.submit(DOWNLOAD_JOB_TYPE, {"model_id": spec.id})
+    return _job_out(factory, job_id)
+
+
+@router.delete("/models/{model_id}", status_code=status.HTTP_204_NO_CONTENT)
+def remove_model(model_id: str, request: Request, settings: SettingsDep) -> Response:
+    """Removes the weight files and the installed row. Existing stems are kept."""
+    spec = _spec_or_404(model_id)
+    factory: sessionmaker[Session] = request.app.state.session_factory
+    with factory.begin() as session:
+        if _active_job(session, DOWNLOAD_JOB_TYPE, model_id=spec.id) is not None or _active_job(
+            session, separation_job.JOB_TYPE, model_id=spec.id
+        ) is not None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "O modelo está em uso")
+        for row in session.scalars(select(InstalledModel).where(InstalledModel.name == spec.id)):
+            session.delete(row)
+    for f in spec.files:
+        catalog.file_path(settings.models_dir, spec, f).unlink(missing_ok=True)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# -- separations ---------------------------------------------------------------------
+def _separation_out(session: Session, separation: Separation) -> SeparationOut:
+    return SeparationOut(
+        id=separation.id, project_id=separation.project_id,
+        source_track_id=separation.source_track_id, model_id=separation.model_id,
+        model_version=separation.model_version, device=separation.device,
+        processing_s=separation.processing_s, output_gain=separation.output_gain,
+        params=json.loads(separation.params_json), created_at=separation.created_at,
+        stems=[TrackOut.model_validate(t) for t in separation_job.stems_of(session, separation.id)],
+    )
+
+
+@router.get("/projects/{project_id}/separations", response_model=list[SeparationOut])
+def list_separations(project_id: str, session: SessionDep) -> list[SeparationOut]:
+    _get_project(session, project_id)
+    rows = session.scalars(
+        select(Separation).where(Separation.project_id == project_id).order_by(Separation.created_at.desc())
+    )
+    return [_separation_out(session, s) for s in rows]
+
+
+@router.post("/projects/{project_id}/separations", response_model=SeparateOut)
+def start_separation(
+    project_id: str,
+    body: SeparateIn,
+    request: Request,
+    response: Response,
+    settings: SettingsDep,
+    manager: JobManagerDep,
+) -> SeparateOut:
+    """202 with a job, or 200 with the existing separation when an identical one is cached."""
+    spec = _spec_or_404(body.model_id)
+    factory: sessionmaker[Session] = request.app.state.session_factory
+    with factory() as session:
+        _get_project(session, project_id)
+        original = _original_track(session, project_id)
+        if original is None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Importe uma música antes de separar")
+        if is_installed(session, spec) is None or not catalog.files_present(settings.models_dir, spec):
+            raise HTTPException(status.HTTP_409_CONFLICT, f"O modelo {spec.name} não está instalado")
+        cached = separation_job.find_cached(
+            session, settings, separation_job.compute_cache_key(original, spec), project_id
+        )
+        if cached is not None:
+            response.status_code = status.HTTP_200_OK
+            return SeparateOut(job=None, separation=_separation_out(session, cached))
+        if _active_job(session, separation_job.JOB_TYPE, project_id=project_id) is not None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Já existe uma separação em andamento neste projeto")
+    job_id = manager.submit(
+        separation_job.JOB_TYPE, {"project_id": project_id, "model_id": spec.id}, project_id=project_id
+    )
+    response.status_code = status.HTTP_202_ACCEPTED
+    return SeparateOut(job=_job_out(factory, job_id), separation=None)
+
+
+@router.delete("/separations/{separation_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_separation(separation_id: str, request: Request, settings: SettingsDep) -> Response:
+    factory: sessionmaker[Session] = request.app.state.session_factory
+    with factory.begin() as session:
+        separation = session.get(Separation, separation_id)
+        if separation is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Separation not found")
+        stems = separation_job.stems_of(session, separation_id)
+        paths = [settings.data_dir / t.peaks_relative_path for t in stems if t.peaks_relative_path]
+        stems_dir = settings.data_dir / separation.relative_dir
+        session.expunge_all()  # stem tracks go by ON DELETE CASCADE (tracks.separation_id)
+        session.execute(delete(Separation).where(Separation.id == separation_id))
+    for path in paths:
+        path.unlink(missing_ok=True)
+    if stems_dir.is_dir() and stems_dir.is_relative_to(settings.projects_dir):
+        shutil.rmtree(stems_dir, ignore_errors=True)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

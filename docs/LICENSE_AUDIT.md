@@ -48,8 +48,13 @@ Esta auditoria é técnica, não jurídica. Antes da Fase 07 ela deve ser revisa
 
 | Modelo / biblioteca | Licença | Status | Observação |
 |---|---|---|---|
-| Demucs / HTDemucs (código) | MIT | OK | Repositório original arquivado; usar fork mantido e fixar versão |
-| Pesos HTDemucs (`htdemucs`, `htdemucs_ft`, `htdemucs_6s`) | MIT (declarada no repositório) | VERIFICAR | Confirmar a licença dos pesos e dos dados de treino antes da F07 |
+| Demucs / HTDemucs (código) 4.0.1 | MIT | OK | Fixado em 4.0.1 (PyPI), instalado com `--no-deps`; o carregador de pesos do pacote é contornado (ADR-013) |
+| einops 0.8.2, julius 0.2.8, openunmix 1.3.0, dora-search 0.1.13, submitit 1.5.4, treetable 0.2.6 | MIT | OK | Dependências que o Demucs importa |
+| omegaconf 2.4.0, cloudpickle 3.1.3 | BSD-3-Clause | OK | |
+| retrying 1.4.2 | Apache-2.0 | OK | |
+| tqdm 4.70.1 | MPL-2.0 e MIT | OK | MPL só exige publicar alterações nos próprios arquivos do tqdm (não alteramos) |
+| lameenc (dependência declarada do Demucs) | LGPL | não instalado | Não é usado: os FLAC são gravados pelo FFmpeg |
+| Pesos HTDemucs (`htdemucs`, `htdemucs_ft`, `htdemucs_6s`) | MIT (declarada no repositório; não há licença separada para os pesos) | VERIFICAR | Baixados pelo usuário do servidor oficial (não redistribuídos pelo app). Confirmar a licença dos pesos e dos dados de treino antes da F07 |
 | BS-RoFormer (código lucidrains) | MIT | OK | |
 | Pesos BS-RoFormer/Mel-RoFormer da comunidade | variadas, muitas sem licença declarada | **VERIFICAR / provável BLOQUEADA** | Integrar só modelos com licença explícita |
 | MDX-Net (UVR) | pesos com licenças variadas | VERIFICAR | |

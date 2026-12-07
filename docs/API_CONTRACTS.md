@@ -40,7 +40,7 @@ Códigos: `unauthorized` (401), `not_found` (404), `validation_error` (422), `co
 |---|---|---|---|
 | GET | `/health` | — | `{status, version, api, uptime_s, database}` |
 | GET | `/system/hardware` | — | `HardwareReport` |
-| GET | `/system/storage` | — | `{data_dir, disk_total_bytes, disk_free_bytes, app_data_bytes, webview_cache_bytes}` (F02: `app_data_bytes` exclui `EBWebView\`, o perfil do WebView2) |
+| GET | `/system/storage` | — | `{data_dir, disk_total_bytes, disk_free_bytes, app_data_bytes, webview_cache_bytes, models_bytes}` (F02: `app_data_bytes` exclui `EBWebView\`, o perfil do WebView2; F03: `models_bytes`) |
 | GET | `/projects?q=` | — | `Project[]`, ordenado por `updated_at` desc |
 | POST | `/projects` | `{name}` | `201 Project` |
 | GET | `/projects/{id}` | — | `Project` (atualiza `last_opened_at`) |
@@ -66,6 +66,36 @@ Códigos: `unauthorized` (401), `not_found` (404), `validation_error` (422), `co
 | DELETE | `/markers/{id}` | — | `204` |
 
 `source_path` é validado antes de criar qualquer coisa (`422` com mensagem em português): absoluto, local (sem `\\servidor`, `\\?\`, `//`), arquivo comum, extensão `.mp3/.wav/.flac/.m4a/.aac/.ogg`, tamanho entre 1 byte e 2 GiB. O job valida de novo ao rodar. Progresso real do job: cópia 2–45 %, verificação do hash 45–50 %, cópia FLAC 50–55 % (só quando necessária), picos 55–97 %. Mensagens de falha (`error_message`) são em português e acionáveis ("Arquivo de áudio inválido ou corrompido (…)").
+
+## Rotas — Fase 03
+
+| Método | Caminho | Corpo | Resposta |
+|---|---|---|---|
+| GET | `/models` | — | `AiModel[]` — modelos do manifesto, com `installed` e o job de download ativo |
+| POST | `/models/{id}/download` | — | `202 Job` (`download_model`) — `404` modelo fora do manifesto; `409` já instalado ou download em andamento |
+| DELETE | `/models/{id}` | — | `204` — apaga os arquivos do modelo; `409` se há download ou separação usando o modelo. Stems já feitos continuam |
+| GET | `/projects/{id}/separations` | — | `Separation[]`, mais recente primeiro |
+| POST | `/projects/{id}/separations` | `{model_id}` | `202 {job, separation: null}` inicia `separate_stems`; `200 {job: null, separation}` quando uma separação idêntica já existe no projeto (cache). `409`: sem música, modelo não instalado ou separação em andamento no projeto; `404`: projeto ou modelo inexistente; `422`: `model_id` fora de `^[a-z0-9_]{1,64}$` |
+| DELETE | `/separations/{id}` | — | `204` — apaga stems, picos e linhas |
+
+`/system/storage` ganhou `models_bytes` (pesos em `<data_dir>/models`).
+
+Progresso real de `download_model`: bytes baixados / total (até 97 %), depois "Verificando modelo". De `separate_stems`: decodificação 2–10 %, carga do modelo 10–15 %, um passo por segmento do modelo 15–88 % ("Separando: segmento i de N"), gravação dos FLAC 88–94 %, picos 94–98 %.
+
+### AiModel
+```json
+{"id": "htdemucs", "family": "demucs", "name": "HT Demucs", "description": "…", "version": "4.0.1",
+ "license": "MIT (repositório Demucs)", "recommended": true, "sources": ["drums", "bass", "other", "vocals"],
+ "size_bytes": 84141911, "installed": true, "installed_at": "iso|null", "download_job": "Job|null"}
+```
+
+### Separation
+```json
+{"id": "uuid", "project_id": "uuid", "source_track_id": "uuid", "model_id": "htdemucs", "model_version": "4.0.1",
+ "device": "cuda|cpu|cache", "processing_s": 2.5, "output_gain": 1.0,
+ "params": {"shifts": 1, "overlap": 0.25, "segment": null}, "created_at": "iso", "stems": ["Track (kind=stem)"]}
+```
+`stems` vem na ordem do modelo. Cada stem é uma `Track` com `kind = "stem"`, `stem_name`, FLAC 24 bits na taxa do original e `peaks_relative_path`.
 
 `DELETE /projects/{id}` (F02): cancela os jobs ativos do projeto (aguarda até 15 s), apaga as linhas e depois a pasta `projects/<id>`. O arquivo original do usuário não é tocado.
 
