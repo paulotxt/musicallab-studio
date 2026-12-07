@@ -1,0 +1,46 @@
+# Stack tecnológica
+
+Versões registradas na máquina de desenvolvimento em 2026-12-04. As versões exatas das bibliotecas ficam fixadas em `package-lock.json`, `Cargo.lock` e `engines/ai-engine/requirements.lock`. O lock do Python fixa os builds **CUDA 13.0** do PyTorch (`+cu130`) e já declara o índice `download.pytorch.org/whl/cu130`. Uma variante só-CPU precisará de um lock próprio.
+
+## Ferramentas de desenvolvimento
+
+| Ferramenta | Versão | Observação |
+|---|---|---|
+| Windows | 11 Pro 22631 x64 | Alvo inicial |
+| Node.js | 26.14.0 | npm 11.21.3 |
+| Rust | 1.100.1 (stable, msvc) | Instalado via rustup-init oficial |
+| MSVC Build Tools | **pendente** | Necessário para linkar o Tauri; instalação pelo usuário |
+| Python | 3.12.10 | Venv do projeto em `engines/ai-engine/.venv` |
+| WebView2 | 158.0 | Runtime do Tauri |
+| FFmpeg (dev) | 8.0.1 essentials (gyan.dev, **GPL**) | Do pacote `static_ffmpeg`; só para desenvolvimento |
+
+## Desktop e UI
+
+| Camada | Escolha | Por quê |
+|---|---|---|
+| Shell | Tauri 2 | Binário pequeno, WebView do sistema, modelo de permissões por capability |
+| UI | React 19 + TypeScript (strict) + Vite | Ecossistema, tipagem rigorosa |
+| Estilo | Tailwind CSS 4 + tokens CSS | Tokens em `src/styles/tokens.css` (ver `UI_DESIGN_SYSTEM.md`) |
+| Estado | Zustand | Simples, sem boilerplate, fácil de testar |
+| Ícones | lucide-react | ISC |
+| Waveform | WaveSurfer.js 8.1.1 + plugins Regions e Timeline | Só desenha: picos pré-computados pelo motor Python; o áudio toca no `AudioEngine` (ADR-011) |
+| Diálogo de arquivos | tauri-plugin-dialog 2.9 | Só a permissão `dialog:allow-open`; o caminho escolhido é validado pelo motor |
+| Áudio tempo real | Web Audio API (`AudioEngine`, F02); Tone.js avaliado para agendamento do metrônomo [F05] | Relógio único do `AudioContext` |
+| Time-stretch/pitch tempo real | Signalsmith Stretch (MIT, WASM) [F05] — candidato | Ver `LICENSE_AUDIT.md`; alternativa ao Rubber Band (GPL) |
+
+## Motor Python
+
+| Camada | Escolha |
+|---|---|
+| API | FastAPI + Uvicorn + Pydantic 2 |
+| Banco | SQLite (WAL) + SQLAlchemy 2 + Alembic |
+| Sistema | psutil (CPU, RAM, disco, PID pai) |
+| IA | PyTorch 2.14.1+cu130, **validado** em 2026-12-04: `cuda_available` e `cuda_functional` verdadeiros na RTX 4060. Demucs [F03] |
+| Atenção | O pip instalou torchaudio 2.11.0, que não acompanha a versão do torch (2.14.1). Validar com o Demucs na Fase 03 antes de fixar as versões |
+| Análise | NumPy, SciPy, librosa [F05/F06] |
+| Áudio offline | FFmpeg via subprocesso com argumentos fixos [F02] |
+| Testes | pytest + httpx |
+| Empacotamento | PyInstaller (sidecar) [F07] |
+
+## Por que não Redis/Celery
+Um app desktop de usuário único não precisa de broker externo. A fila em SQLite com workers em processo é mais simples, não exige serviço extra e sobrevive a reinícios (ADR-006).

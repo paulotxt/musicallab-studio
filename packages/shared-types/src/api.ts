@@ -1,0 +1,141 @@
+// Contracts of the local engine API (docs/API_CONTRACTS.md).
+// Keep in sync with engines/ai-engine/musicallab_engine/api/schemas.py and hardware/detect.py.
+
+export type IsoDateTime = string;
+
+export interface ApiErrorBody {
+  error: { code: string; message: string };
+}
+
+export interface Health {
+  status: "ok";
+  version: string;
+  api: string;
+  uptime_s: number;
+  database: "ok" | "error";
+}
+
+export interface Storage {
+  data_dir: string;
+  disk_total_bytes: number;
+  disk_free_bytes: number;
+  app_data_bytes: number;
+  /** WebView2 browser profile inside the data dir; not user data. */
+  webview_cache_bytes: number;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  created_at: IsoDateTime;
+  updated_at: IsoDateTime;
+  last_opened_at: IsoDateTime | null;
+  /** From the imported original (null until a song is imported). */
+  original_filename: string | null;
+  duration_s: number | null;
+  format: string | null;
+}
+
+export interface Track {
+  id: string;
+  project_id: string;
+  kind: "original" | "stem" | "mix";
+  stem_name: string | null;
+  /** Relative to EngineStatus.data_dir, POSIX separators. */
+  relative_path: string;
+  original_filename: string | null;
+  /** FLAC copy for codecs the WebView cannot decode (e.g. ALAC); null otherwise. */
+  playback_relative_path: string | null;
+  peaks_relative_path: string | null;
+  format: string | null;
+  codec: string | null;
+  sample_rate: number | null;
+  channels: number | null;
+  duration_s: number | null;
+  size_bytes: number | null;
+  sha256: string | null;
+  created_at: IsoDateTime;
+}
+
+/** Peaks file written by the import job: [min0, max0, min1, max1, ...] in [-1, 1]. */
+export interface PeaksFile {
+  version: 1;
+  peaks_per_second: number;
+  length: number;
+  data: number[];
+}
+
+export interface Marker {
+  id: string;
+  project_id: string;
+  time_s: number;
+  label: string;
+  created_at: IsoDateTime;
+}
+
+export interface AudioFormat {
+  extension: string;
+  label: string;
+}
+
+export interface ImportResult {
+  project: Project;
+  job: Job;
+}
+
+export type JobStatus = "pending" | "preparing" | "processing" | "completed" | "failed" | "cancelled";
+
+export interface Job {
+  id: string;
+  project_id: string | null;
+  job_type: string;
+  status: JobStatus;
+  /** 0–1, null when no real measurement exists. */
+  progress: number | null;
+  progress_label: string | null;
+  result_path: string | null;
+  error_message: string | null;
+  created_at: IsoDateTime;
+  started_at: IsoDateTime | null;
+  finished_at: IsoDateTime | null;
+}
+
+export type Device = "cuda" | "mps" | "cpu";
+
+export interface GpuInfo {
+  vendor: string;
+  name: string;
+  vram_total_mb: number | null;
+  vram_free_mb: number | null;
+  driver_version: string | null;
+  compute_capability: string | null;
+}
+
+export interface TorchInfo {
+  installed: boolean;
+  version: string | null;
+  cuda_build: string | null;
+  cuda_available: boolean;
+  cuda_functional: boolean;
+  mps_available: boolean;
+  error: string | null;
+}
+
+export interface HardwareReport {
+  os: { system: string; release: string; version: string; machine: string };
+  cpu: { model: string; physical_cores: number | null; logical_cores: number | null };
+  memory: { total_bytes: number; available_bytes: number };
+  gpus: GpuInfo[];
+  torch: TorchInfo;
+  selected_device: Device;
+  disk: { path: string; total_bytes: number; free_bytes: number };
+}
+
+/** Returned by the Tauri command `engine_status`. */
+export interface EngineStatus {
+  state: "starting" | "ready" | "failed" | "stopped";
+  version: string | null;
+  pid: number | null;
+  data_dir: string | null;
+  error: string | null;
+}

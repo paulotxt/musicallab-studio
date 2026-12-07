@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Main window: engine commands, native open-file dialog and drag-drop events. No shell, fs, http or opener plugins; project files are read only through the asset protocol, scoped to $APPLOCALDATA/projects.",
+  "windows": ["main"],
+  "permissions": [
+    "allow-engine-status",
+    "allow-engine-request",
+    "allow-engine-restart",
+    "dialog:allow-open",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
+}

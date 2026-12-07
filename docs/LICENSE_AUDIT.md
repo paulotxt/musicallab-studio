@@ -1,0 +1,68 @@
+# Auditoria de licenças
+
+Objetivo: permitir distribuição comercial de código fechado. Cada dependência recebe um status:
+
+- **OK** — permissiva (MIT, BSD, ISC, Apache-2.0) ou LGPL usada por ligação dinâmica/processo separado.
+- **DEV** — permitida só em desenvolvimento; não entra no instalador.
+- **BLOQUEADA** — incompatível com distribuição fechada sem licença comercial.
+- **VERIFICAR** — licença precisa de confirmação na fonte antes de integrar.
+
+Esta auditoria é técnica, não jurídica. Antes da Fase 07 ela deve ser revisada por quem responde legalmente pelo produto.
+
+## Desktop e UI
+
+| Componente | Licença | Status |
+|---|---|---|
+| Tauri 2 | MIT / Apache-2.0 | OK |
+| React, Vite, Zustand, Tone.js | MIT | OK |
+| Tailwind CSS | MIT | OK |
+| lucide-react | ISC | OK |
+| WaveSurfer.js 8.1.1 (núcleo + plugins Regions e Timeline) | BSD-3-Clause | OK |
+| tauri-plugin-dialog 2.9 / @tauri-apps/plugin-dialog | MIT / Apache-2.0 | OK |
+| rfd 0.18 (diálogo nativo, dependência do plugin) | MIT | OK |
+| tauri-plugin-fs 2.8 (dependência transitiva do plugin de diálogo; **não** registrado nem com permissões) | MIT / Apache-2.0 | OK |
+| Signalsmith Stretch | MIT | OK — VERIFICAR versão WASM antes de integrar (F05) |
+
+## Motor Python
+
+| Componente | Licença | Status |
+|---|---|---|
+| FastAPI, Pydantic, Uvicorn, SQLAlchemy, Alembic | MIT / BSD | OK |
+| psutil | BSD-3-Clause | OK |
+| PyTorch | BSD-3-Clause | OK (as bibliotecas CUDA redistribuídas seguem a EULA da NVIDIA — VERIFICAR termos de redistribuição na F07) |
+| NumPy, SciPy | BSD-3-Clause | OK |
+| librosa | ISC | OK |
+| PyInstaller | GPL-2.0 com exceção de bootloader | OK para empacotar código fechado |
+
+## Áudio
+
+| Componente | Licença | Status | Observação |
+|---|---|---|---|
+| FFmpeg 8.0.1 do `static_ffmpeg` (gyan.dev essentials) | **GPL-3.0** (`--enable-gpl --enable-version3`, x264, x265, librubberband) | **DEV** | Não pode ir no instalador de um produto fechado. Copiado para `engines/ai-engine/vendor/ffmpeg/` (fora do git) por `infrastructure/scripts/setup-ffmpeg-dev.ps1` |
+| FFmpeg build LGPL (sem `--enable-gpl`/`--enable-nonfree`) | LGPL-2.1+ | OK | Necessário para distribuição; executado como processo separado |
+| LAME (encoder MP3) | LGPL-2.0 | OK | Dentro do build LGPL do FFmpeg |
+| Rubber Band Library | GPL-2.0+ ou licença comercial | **BLOQUEADA** | Só com compra da licença comercial |
+| SoundTouch | LGPL-2.1 | OK | Alternativa de qualidade inferior |
+
+## Modelos de IA
+
+| Modelo / biblioteca | Licença | Status | Observação |
+|---|---|---|---|
+| Demucs / HTDemucs (código) | MIT | OK | Repositório original arquivado; usar fork mantido e fixar versão |
+| Pesos HTDemucs (`htdemucs`, `htdemucs_ft`, `htdemucs_6s`) | MIT (declarada no repositório) | VERIFICAR | Confirmar a licença dos pesos e dos dados de treino antes da F07 |
+| BS-RoFormer (código lucidrains) | MIT | OK | |
+| Pesos BS-RoFormer/Mel-RoFormer da comunidade | variadas, muitas sem licença declarada | **VERIFICAR / provável BLOQUEADA** | Integrar só modelos com licença explícita |
+| MDX-Net (UVR) | pesos com licenças variadas | VERIFICAR | |
+| audio-separator (wrapper) | MIT | OK | A licença dos pesos que ele baixa continua valendo |
+| madmom (código) | BSD | OK | |
+| madmom (modelos de beat/acordes) | CC BY-NC-SA 4.0 | **BLOQUEADA** | Uso não comercial |
+| Essentia | AGPL-3.0 | **BLOQUEADA** | |
+| Chordino / NNLS Chroma | GPL | **BLOQUEADA** | |
+| beat_this (CPJKU) | VERIFICAR | VERIFICAR | Candidato para beat tracking (F05) |
+
+## Decisões pendentes (registradas, não tomadas)
+
+1. **FFmpeg de distribuição:** produzir ou obter um build LGPL para Windows x64 (F07).
+2. **Time-stretch de exportação:** Signalsmith Stretch (MIT) versus licença comercial do Rubber Band.
+3. **Acordes:** implementação própria (chroma + HMM/Viterbi sobre librosa) versus modelo treinado com licença comercial.
+4. **Pesos de separação:** publicar só modelos com licença verificada; manter manifesto com URL, hash SHA-256 e licença de cada peso.

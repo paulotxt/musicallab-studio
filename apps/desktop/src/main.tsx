@@ -1,0 +1,30 @@
+import "./styles/global.css";
+
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+
+import { App } from "./app/App";
+
+const root = document.getElementById("root");
+if (!root) throw new Error("#root element missing");
+
+createRoot(root).render(
+  <StrictMode>
+    <App />
+  </StrictMode>,
+);
+
+// Dev-only automation seam for in-app verification (docs/TESTING_STRATEGY.md): imports go through
+// the same store path as the open dialog and drag-drop. Stripped from production builds.
+if (import.meta.env.DEV) {
+  void Promise.all([import("./stores/importStore"), import("./audio/engineInstance")]).then(
+    ([{ useImportStore }, { audioEngine }]) => {
+      Object.assign(window, {
+        __mlabDev: {
+          importFile: (path: string) => useImportStore.getState().start(path),
+          engine: audioEngine,
+        },
+      });
+    },
+  );
+}

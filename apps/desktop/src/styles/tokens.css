@@ -1,0 +1,35 @@
+/* Design tokens — docs/UI_DESIGN_SYSTEM.md. Components use these, never raw hex values. */
+@theme {
+  --color-bg: #101114;
+  --color-surface: #191b20;
+  --color-surface-2: #22252c;
+  --color-surface-3: #2a2e36;
+  --color-border: #2c3038;
+  --color-text: #f4f4f5;
+  --color-text-muted: #969aa5;
+  --color-accent: #7c6cf2;
+  --color-accent-hover: #8f81f5;
+  --color-success: #28b77a;
+  --color-warning: #e9a23b;
+  --color-danger: #e5484d;
+
+  --color-stem-vocals: #e86fa0;
+  --color-stem-drums: #e9a23b;
+  --color-stem-bass: #4fa3e8;
+  --color-stem-other: #8c93a3;
+  --color-stem-guitar: #28b77a;
+  --color-stem-piano: #b892f0;
+
+  --font-sans: "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, "SF Mono", ui-monospace, monospace;
+
+  --text-xs: 11px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+}

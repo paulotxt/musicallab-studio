@@ -1,0 +1,163 @@
+"""Pydantic contracts of the local API (mirrored in packages/shared-types/src/api.ts)."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+SETTING_KEY_PATTERN = r"^[a-z0-9_.-]{1,64}$"
+
+
+class ErrorBody(BaseModel):
+    code: str
+    message: str
+
+
+class ErrorResponse(BaseModel):
+    error: ErrorBody
+
+
+class HealthOut(BaseModel):
+    status: Literal["ok"]
+    version: str
+    api: str
+    uptime_s: float
+    database: Literal["ok", "error"]
+
+
+class StorageOut(BaseModel):
+    data_dir: str
+    disk_total_bytes: int
+    disk_free_bytes: int
+    app_data_bytes: int
+    webview_cache_bytes: int
+
+
+class ProjectCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+
+    @field_validator("name")
+    @classmethod
+    def _strip(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("name must not be blank")
+        if any(ord(ch) < 32 for ch in value):
+            raise ValueError("name must not contain control characters")
+        return value
+
+
+class ProjectUpdate(ProjectCreate):
+    pass
+
+
+class ProjectOut(BaseModel):
+    id: str
+    name: str
+    created_at: datetime
+    updated_at: datetime
+    last_opened_at: datetime | None
+    # From the project's original track (null until a song is imported).
+    original_filename: str | None = None
+    duration_s: float | None = None
+    format: str | None = None
+
+
+class TrackOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    project_id: str
+    kind: str
+    stem_name: str | None
+    relative_path: str
+    original_filename: str | None
+    playback_relative_path: str | None
+    peaks_relative_path: str | None
+    format: str | None
+    codec: str | None
+    sample_rate: int | None
+    channels: int | None
+    duration_s: float | None
+    size_bytes: int | None
+    sha256: str | None
+    created_at: datetime
+
+
+class ImportIn(BaseModel):
+    source_path: str = Field(min_length=1, max_length=4096)
+
+
+class AudioFormatOut(BaseModel):
+    extension: str
+    label: str
+
+
+class MarkerCreate(BaseModel):
+    time_s: float = Field(ge=0, le=24 * 3600)
+    label: str = Field(default="", max_length=80)
+
+    @field_validator("label")
+    @classmethod
+    def _clean_label(cls, value: str) -> str:
+        value = value.strip()
+        if any(ord(ch) < 32 for ch in value):
+            raise ValueError("label must not contain control characters")
+        return value
+
+
+class MarkerUpdate(BaseModel):
+    time_s: float | None = Field(default=None, ge=0, le=24 * 3600)
+    label: str | None = Field(default=None, max_length=80)
+
+    @field_validator("label")
+    @classmethod
+    def _clean_label(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if any(ord(ch) < 32 for ch in value):
+            raise ValueError("label must not contain control characters")
+        return value
+
+
+class MarkerOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    project_id: str
+    time_s: float
+    label: str
+    created_at: datetime
+
+
+class JobOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    project_id: str | None
+    job_type: str
+    status: str
+    progress: float | None
+    progress_label: str | None
+    result_path: str | None
+    error_message: str | None
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
+class ImportOut(BaseModel):
+    project: ProjectOut
+    job: JobOut
+
+
+class SettingIn(BaseModel):
+    value: Any
+
+
+class SettingOut(BaseModel):
+    key: str
+    value: Any

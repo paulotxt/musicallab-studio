@@ -1,0 +1,28 @@
+# Node
+node_modules/
+apps/desktop/dist/
+
+# Rust / Tauri
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
+
+# Python
+engines/ai-engine/.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+
+# Runtime data (never commit user audio or databases)
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.log
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Dev-only third-party binaries (FFmpeg GPL build, see docs/LICENSE_AUDIT.md)
+engines/ai-engine/vendor/
