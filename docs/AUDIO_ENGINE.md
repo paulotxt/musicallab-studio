@@ -1,6 +1,6 @@
 # Audio Engine
 
-Estado: **Fases 02, 03 e 04 implementadas** (reprodução de uma música, seek, loop de trecho, volume/mute, waveform, timeline com zoom, marcadores; F03: stems como camadas sincronizadas, escuta Original / Stems; F04: mixer com volume, pan, mudo e solo por canal, master, reset, medidores L/R e indicador de clipping). F05: velocidade e tom em tempo real, batidas com correção, metrônomo e count-in. A decodificação sob demanda ainda **não está implementada** (etapa separada).
+Estado: **Fases 02, 03 e 04 implementadas** (reprodução de uma música, seek, loop de trecho, volume/mute, waveform, timeline com zoom, marcadores; F03: stems como camadas sincronizadas, escuta Original / Stems; F04: mixer com volume, pan, mudo e solo por canal, master, reset, medidores L/R e indicador de clipping). F05: velocidade e tom em tempo real, batidas com correção, metrônomo e count-in. Etapa seguinte: **decodificação sob demanda** (ADR-019). O WebView não decodifica mais o áudio: toca blocos de um cache PCM do motor. As seções das F02–F04 abaixo descrevem o grafo da época (`AudioBufferSourceNode`); o grafo atual está em "Decodificação sob demanda".
 
 ## Divisão de responsabilidades
 
@@ -92,9 +92,32 @@ Com uma separação carregada, cada stem aparece como uma faixa própria, logo a
 
 Entrada: MP3, WAV, FLAC, M4A, AAC, OGG, validados contra os demuxers/decoders efetivamente presentes no FFmpeg (`GET /system/audio-formats`). Codecs que o Chromium/WebView2 decodifica direto (mp3, aac, flac, vorbis, opus, PCM 8/16/24 bits e float32) tocam a partir da cópia do original. Os demais (ex.: ALAC dentro de M4A, PCM 32 bits inteiro) recebem uma cópia FLAC sem perdas em `playback/playback.flac`, gerada na importação. Saída (F05+): WAV, FLAC, MP3.
 
+## Decodificação sob demanda (ADR-019)
+
+```
+motor: FFmpeg → projects/<id>/cache/pcm/<track>@<taxa>.v1.f32  (f32le estéreo intercalado, na taxa do AudioContext)
+WebView: fetch(asset:… , Range ≤ 1.024.000 bytes) → blocos de 128.000 quadros por camada
+  caminho direto:  BlockFeeder → AudioWorkletNode "mlab-pcm-player" (14 canais) → ganho do caminho → splitter ┐
+  caminho stretch: StretchWindow → nó Signalsmith (14 canais)               → ganho do caminho → splitter ┴→ ChannelMerger(2) da camada → layer.gain → pan → master
+```
+
+- **Abrir**: o Studio mostra "Preparando áudio" e chama `POST /projects/{id}/playback` com a taxa do contexto. A primeira vez decodifica (0,1–0,4 s por camada de 4 min nesta máquina); depois só confere o arquivo. Os stems são preparados junto com os picos.
+- **Player** (`pcmPlayerCore.ts`, puro e testado; `pcmPlayer.worklet.ts`): blocos indexados pelo quadro da música. `play {output, input, loopStart, loopEnd, total}` e `stop {output}` valem no quadro exato do relógio. Um evento novo só substitui os pendentes a partir do seu próprio instante. Bloco ausente = silêncio contado em `underruns`, sem deslocar o mapeamento. A cada 1/8 s ele manda `{frame, position, underruns, blocks}`.
+- **Janela**: 3 s atrás e 20 s à frente da posição. Em loop a janela segue para o início do loop, e um loop curto fica inteiro. O feeder lê até 3 blocos por vez; o bloco onde a reprodução começa é lido sozinho.
+- **Início e seek**: a âncora é marcada na hora em `agora + 20 ms`. Se o bloco já está na memória, o som sai nesse instante. Se não, o motor espera o bloco e reancora no instante em que ele chegou. Medido: 20–28 ms dentro da janela, 60–81 ms lendo do disco.
+- **Stretch**: o `StretchWindow` lê os mesmos arquivos, em ordem e de forma assíncrona (2 s × velocidade antes de começar, depois 12 s × velocidade de cada vez, até 30 s × velocidade à frente).
+- **Fim da música e reabastecimento** saem das mensagens do worklet, não do `requestAnimationFrame`.
+- **Dev seam**: `engine.readLayer(nome, início, segundos)` devolve `[L, R]` do cache; `engine.layerFrames(nome)` e `engine.memory` (`playerBlocks`, `playerBytes`, `stretchFrames`, `stretchBytes`, `underruns`).
+
 ## Memória
 
-O áudio é decodificado inteiro para um `AudioBuffer` float32 na taxa do `AudioContext` (48 kHz nesta máquina): **23 MB por minuto por camada estéreo**.
+Desde a ADR-019 o WebView guarda só os blocos em volta da posição. Medido no app real:
+- "Laços" (4:09), original e 4 stems: **39 MB** de PCM na memória (F04: 457 MB).
+- Música de 29 min com 6 stems (7 camadas; inteira seria 4.476 MB): 61 MB no início, 27 MB perto do fim, 65 MB a 0,75×/+2 st, 61 MB no wrap de um loop da música inteira. Processo de renderização do WebView2: 247–372 MB.
+- Limitação: com velocidade ≠ 1 e loop, o nó de stretch guarda a região inteira do loop. A memória fica limitada pelo tamanho do loop (23 MB por minuto por camada), não da música.
+- Disco: o cache ocupa 23 MB por minuto por camada (≈ 96 MB por camada de "Laços"). O dos projetos fechados fica limitado a 2 GB, apagando primeiro os menos usados.
+
+Histórico (até a F05): o áudio era decodificado inteiro para um `AudioBuffer` float32 na taxa do `AudioContext` (48 kHz nesta máquina): **23 MB por minuto por camada estéreo**.
 
 Avaliação da F04 (2026-12-07), medida no app real:
 - "Laços" (4:09), original e 4 stems: 457 MB de PCM decodificado. No processo do WebView2, a memória privada subiu de 706 para 777 MB nessa medição e de 256 para 941 MB na primeira. O valor de processo varia com o que o coletor de lixo já liberou; o PCM é o número exato.
@@ -102,4 +125,4 @@ Avaliação da F04 (2026-12-07), medida no app real:
 
 Decisão (F04): a decodificação sob demanda **fica para a F05**, com estes números como requisito. Na F05 o `AudioBufferSourceNode` dá lugar a um processador de time-stretch em `AudioWorklet`, que já precisa ler o áudio em blocos. Fazer o streaming agora e refazê-lo na F05 seria trabalho dobrado. Até lá, músicas longas com 6 stems exigem muita RAM (a máquina de desenvolvimento tem 32 GB).
 
-Atualização da F05: por decisão do usuário, a decodificação sob demanda virou uma **etapa separada**, depois da F05. O stretch lê o PCM já decodificado em blocos de 10 s (StretchWindow), então a troca por blocos vindos do disco fica restrita a esse ponto. Os números acima continuam valendo.
+Atualização da F05: por decisão do usuário, a decodificação sob demanda virou uma **etapa separada**, depois da F05. O stretch lê o PCM já decodificado em blocos de 10 s (StretchWindow), então a troca por blocos vindos do disco fica restrita a esse ponto. Feita na etapa seguinte (seção acima e ADR-019).

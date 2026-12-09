@@ -1,8 +1,10 @@
 // Reads project files (audio copy, peaks) through Tauri's asset protocol. The protocol scope is
 // limited to $APPLOCALDATA/projects/** (tauri.conf.json); nothing else on disk is reachable.
 
-import type { PeaksFile, Track } from "@musicallab/shared-types";
+import type { PcmFile, PeaksFile, Track } from "@musicallab/shared-types";
 import { convertFileSrc } from "@tauri-apps/api/core";
+
+import { AssetPcmLayer, CHANNELS, type PcmLayerSource } from "./pcmSource";
 
 /** Joins the engine data dir (absolute, OS separators) with a stored POSIX relative path. */
 export function projectFilePath(dataDir: string, relativePath: string): string {
@@ -15,10 +17,6 @@ export function projectFilePath(dataDir: string, relativePath: string): string {
   return [base, ...relativePath.split("/")].join(separator);
 }
 
-export function playbackRelativePath(track: Track): string {
-  return track.playback_relative_path ?? track.relative_path;
-}
-
 async function fetchAsset(dataDir: string, relativePath: string): Promise<Response> {
   const url = convertFileSrc(projectFilePath(dataDir, relativePath));
   const response = await fetch(url);
@@ -26,8 +24,15 @@ async function fetchAsset(dataDir: string, relativePath: string): Promise<Respon
   return response;
 }
 
-export async function fetchAudio(dataDir: string, track: Track): Promise<ArrayBuffer> {
-  return (await fetchAsset(dataDir, playbackRelativePath(track))).arrayBuffer();
+/**
+ * A layer's playback PCM (ADR-019), read in blocks. Checks the engine decoded it at the rate the
+ * AudioContext runs at: anything else would play at the wrong speed.
+ */
+export function pcmLayer(dataDir: string, pcm: PcmFile, sampleRate: number): PcmLayerSource {
+  if (pcm.sample_rate !== sampleRate || pcm.channels !== CHANNELS || pcm.frames <= 0) {
+    throw new Error("Áudio preparado em formato inesperado");
+  }
+  return new AssetPcmLayer(convertFileSrc(projectFilePath(dataDir, pcm.relative_path)), pcm.frames);
 }
 
 export function parsePeaks(value: unknown): PeaksFile {

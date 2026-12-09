@@ -115,6 +115,20 @@
   - `--project ID` (projeto com stems): batidas da música real contra os ataques da bateria separada (≥ 90 % a até 70 ms).
 - CSP de produção: `npx tauri build --debug --no-bundle` embute o front com a CSP real e ainda usa o motor do venv. Abrir o exe com a porta CDP, abrir uma música pela UI, mudar velocidade e tom e conferir que o nó do worklet existe, não emite `processorerror` e produz som. Esse build não tem o atalho de desenvolvimento (`__mlabDev`), por isso a verificação usa só a UI.
 
+## Decodificação sob demanda (ADR-019) — o que é testado
+
+- Pytest (`tests/test_playback_cache.py`, 12 testes): taxa e estéreo do arquivo (FFT em 440 Hz), mono duplicado, reuso com `mtime` atualizado, um arquivo por taxa, taxa fora da faixa (422), faixa de outro projeto (404), campo extra ou lista vazia (422), pedidos simultâneos decodificam uma vez, fonte ausente (409), limite de 2 GB preservando o projeto aberto, cache apagado com a separação e com o projeto.
+- Vitest:
+  - `pcmPlayerCore.test.ts`: saída bit a bit nas emendas de bloco, wrap do loop, início atrasado, bloco ausente (underruns sem deslocar), fim da música, fila de play/stop, drop/clear;
+  - `pcmPlayer.test.ts`: janelas (`playRanges`, `blocksFor`), `BlockFeeder` (ordem, descarte, geração, erro), `AssetPcmLayer` (Range, respostas curtas, zeros no fim, recusa de resposta não parcial);
+  - `AudioEngine.test.ts`: quadros exatos de play/stop, seek velho descartado, espera do primeiro bloco com reancoragem, janela de blocos, stems num nó só, troca de caminho e liberação de memória, e os testes da F05 adaptados.
+- No app real (`tests/integration/ondemand_acceptance.py --project ID --long ID`):
+  - um arquivo de cache por camada, com os quadros que o motor toca; PCM na memória contra a música inteira;
+  - em 1×, a saída do player e o canal esquerdo do master gravados por um worklet de gravação (`src/dev/recorder.ts`, só no dev) iguais ao PCM, amostra por amostra, por ~10 s e ≥ 3 emendas; também num loop de 2,4 s com uma emenda dentro, por 2 wraps. O `ScriptProcessor` não serve para isso: ele perde buffers quando o thread principal atrasa;
+  - latência de seek dentro da janela e lendo do disco;
+  - `--long`: música de ~30 min com 6 stems: memória no início, perto do fim, a 0,75×/+2 st e no wrap de um loop da música inteira; fim da música; sem underruns; memória do processo de renderização do WebView2.
+- Os roteiros F03, F04 e F05 leem as camadas por `engine.readLayer` e a memória por `engine.memory`.
+
 ## Fases seguintes
 
 | Recurso | Teste |

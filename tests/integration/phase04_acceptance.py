@@ -174,14 +174,16 @@ time.sleep(1.0)
 check("mixer shows 4 stem strips + master", js("document.querySelectorAll('[data-strip]').length") == 5,
       str(js("[...document.querySelectorAll('[data-strip]')].map(e => e.dataset.strip)")))
 mem_loaded = webview_private_mb()
-pcm_mb = js(f"(() => {{ const e = {ENGINE}; return e.layerNames.reduce((s, n) => {{ const b = e.layerBuffer(n); return s + b.length * b.numberOfChannels * 4; }}, 0) / 2**20; }})()")
-print(f"  memory: decoded PCM {pcm_mb:.0f} MB (original + 4 stems); WebView2 private {mem_idle} -> {mem_loaded} MB")
+# PCM held by the engine (ADR-019: blocks around the play position, not whole layers).
+pcm_mb = js(f"(() => {{ const m = {ENGINE}.memory; return (m.playerBytes + m.stretchBytes) / 2**20; }})()")
+print(f"  memory: PCM held {pcm_mb:.0f} MB (original + 4 stems); WebView2 private {mem_idle} -> {mem_loaded} MB")
 
-start_at = js(f"""(() => {{
-  const b = {ENGINE}.layerBuffer('vocals'); const d = b.getChannelData(0); const w = 5 * b.sampleRate;
+start_at = js(f"""(async () => {{
+  const e = {ENGINE}; const sr = e.sampleRate;
+  const [d] = await e.readLayer('vocals', 0, e.layerFrames('vocals') / sr); const w = 5 * sr;
   let best = 0, bestAt = 0;
   for (let s = 0; s + w < d.length; s += w) {{ let e = 0; for (let i = s; i < s + w; i += 16) e += d[i] * d[i]; if (e > best) {{ best = e; bestAt = s; }} }}
-  return bestAt / b.sampleRate;
+  return bestAt / sr;
 }})()""")
 # Same path as selecting a region on the waveform and pressing L.
 js(f"{STUDIO}.setSelection({{start: {start_at}, end: {start_at + LOOP_S}}})")

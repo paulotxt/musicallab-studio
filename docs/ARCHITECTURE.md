@@ -130,7 +130,7 @@ Descartados:
 Escolha do usuário: **Signalsmith Stretch 1.3.2** (npm, MIT), em `AudioWorklet`. A CSP ganhou só `'wasm-unsafe-eval'` em `script-src`. O worklet é servido como arquivo do próprio app (`/signalsmith-stretch.worklet.js`), sem `blob:` nem `data:`.
 
 Dois caminhos no `AudioEngine`:
-- **Direto** (1,00× e 0 st): as `AudioBufferSourceNode` de sempre. Saída idêntica à da F04, bit a bit.
+- **Direto** (1,00× e 0 st): saída idêntica ao PCM, bit a bit. Na F05 eram `AudioBufferSourceNode`; desde a ADR-019 é o worklet `mlab-pcm-player`.
 - **Stretch** (qualquer outro valor): um único nó Signalsmith com 14 canais (até 7 camadas estéreo). Rota: nó → ganho do caminho → splitter(14) → um `ChannelMerger(2)` por camada → `layer.gain`. Mixer, medidores e pan continuam iguais.
 - Cada camada tem um `GainNode` "direto" que escolhe o caminho. A troca é agendada `latência + 30 ms` à frente, com crossfade de potência constante de 20 ms. A âncora do transporte muda no mesmo instante de relógio.
 
@@ -163,7 +163,49 @@ Descartados:
 - Um nó de stretch por camada: 7 nós parados custariam ~20 % de um núcleo para sempre.
 - Agendar cliques por `requestAnimationFrame`: para quando a janela fica oculta.
 
-Fora desta fase, por decisão do usuário: a **decodificação sob demanda** (hoje o PCM inteiro fica na memória) é uma etapa separada.
+A **decodificação sob demanda** foi uma etapa separada, por decisão do usuário: ver ADR-019.
+
+### ADR-019 — Decodificação sob demanda: cache PCM no disco, blocos por Range, player em worklet
+Problema: até a F05 o WebView decodificava cada camada inteira (≈ 23 MB por minuto por camada). Uma música de 30 min com 6 stems passava de 4,4 GB.
+
+Decisões do usuário: cache em **float 32 bits** (bit a bit igual ao que se ouve) e limite de **2 GB** para o cache dos projetos que não estão abertos.
+
+Cache no motor (`audio/pcm_cache.py`):
+- Rota `POST /projects/{id}/playback` com a taxa do `AudioContext` e os `track_ids` (API_CONTRACTS).
+- O motor decodifica a fonte de cada faixa (`relative_path`, a mesma que a separação lê) com FFmpeg para `f32le` estéreo intercalado na taxa pedida. O arquivo é `projects/<id>/cache/pcm/<track>@<taxa>.v1.f32`, sem cabeçalho: quadros = tamanho ÷ 8.
+- Escrita em `.part` e `os.replace`, com trava por caminho: pedidos simultâneos decodificam uma vez só. Até 4 camadas em paralelo.
+- Arquivo existente: só atualiza o `mtime` (uso recente).
+- Depois de cada preparo, os arquivos de **outros** projetos acima de 2 GB são apagados do menos usado ao mais usado. O projeto aberto nunca perde cache. Apagar uma separação apaga o cache dos seus stems; apagar o projeto apaga tudo.
+- Validações: taxa 8000–192000, faixas do próprio projeto (404), fonte dentro de `projects_dir`, corpo com campos extras recusado (422).
+
+Leitura no WebView (`pcmSource.ts`):
+- `asset:` do Tauri com `Range`. Respostas 206 de no máximo 1.024.000 bytes, por isso um bloco tem 128.000 quadros (2,67 s a 48 kHz). Resposta que não seja 206 é erro.
+- Respostas curtas são continuadas; depois do fim, zeros. Os stems têm 1 quadro a mais que o original.
+
+Caminho direto (`pcmPlayer.worklet.ts`, `pcmPlayerCore.ts`):
+- Um `AudioWorkletNode` `mlab-pcm-player` com 14 saídas discretas (7 camadas estéreo), carregado como arquivo do próprio app (`?worker&url`): sem mudança na CSP.
+- Blocos indexados pelo quadro da música. `play` e `stop` são eventos com quadro de saída exato: o início cai no quadro pedido, o wrap do loop é exato, e um início atrasado mantém o mapeamento quadro de saída → quadro da música.
+- Bloco ausente toca silêncio e conta `underruns`, sem perder a sincronia.
+- O worklet manda a posição 8 vezes por segundo. Os reabastecimentos e o fim da música saem dessas mensagens.
+- `BlockFeeder` mantém só os blocos de 3 s atrás até 20 s à frente (no loop, a janela segue para o início do loop; loop curto fica inteiro). No máximo 3 leituras ao mesmo tempo. O bloco onde a reprodução começa é lido sozinho, com o disco todo para ele.
+
+Caminho stretch: o `StretchWindow` lê os mesmos arquivos de forma assíncrona. Leituras em paralelo, anexadas em ordem; um contador de geração descarta leituras velhas. Primeira carga de 2 s × velocidade (aguardada), depois 12 s × velocidade em segundo plano.
+
+Transporte (`AudioEngine`):
+- A âncora é marcada na hora, em `agora + avanço` (direto 20 ms; stretch latência + 30 ms). O motor espera o primeiro bloco; se ele chegou tarde, a âncora passa a ser o instante da chegada.
+- Um contador de operações cancela passos assíncronos velhos (seek sobre seek).
+- Parado, o motor já busca os blocos em volta da posição.
+- Cada caminho libera seus blocos quando o outro se firma.
+
+Medido ("Laços" com 4 stems; música de 29 min com 6 stems): PCM na memória 39 MB contra 457 MB (F04); 27–65 MB contra 4.476 MB; seek de 20–28 ms dentro da janela e 60–81 ms lendo do disco; processo de renderização do WebView2 com 247–372 MB. Saída bit a bit igual ao arquivo também depois do quadro 2^24 e no wrap de um loop que termina no último quadro.
+
+Descartados:
+- Decodificar no WebView com `decodeAudioData` por trechos: MP3/AAC não decodificam em pedaços arbitrários sem atraso e emendas.
+- Cache em int16: perde a identidade bit a bit com o que a F04 tocava e com os stems em float.
+- Um servidor HTTP próprio para o PCM: o `asset:` com `Range` já existe, com escopo limitado a `$APPLOCALDATA/projects/**`.
+- `AudioBufferSourceNode` por bloco: emendas dependem do agendamento no thread principal.
+
+Limitação: com velocidade ≠ 1 e loop, o nó de stretch guarda a região inteira do loop (memória limitada pelo tamanho do loop, não da música).
 
 ## Estrutura de diretórios
 

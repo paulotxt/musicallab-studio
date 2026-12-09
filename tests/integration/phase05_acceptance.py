@@ -292,9 +292,10 @@ if PROJECT:
       for (let i = 0; i < 600 && !(d.studio().status === 'ready' && d.studio().stemsStatus === 'ready'); i++) await sleep(200);
       for (let i = 0; i < 50 && d.beats().status !== 'idle'; i++) await sleep(200);
       if (!d.beats().beats) await d.beats().detect();
-      const b = d.beats().beats, buf = e.layerBuffer('drums');
-      if (!b || !buf) return null;
-      const sr = buf.sampleRate, x = buf.getChannelData(0), y = buf.numberOfChannels > 1 ? buf.getChannelData(1) : x;
+      const b = d.beats().beats, sr = e.sampleRate;
+      const pcm = await e.readLayer('drums', 0, e.layerFrames('drums') / sr);
+      if (!b || !pcm) return null;
+      const [x, y] = pcm;
       const hop = Math.round(sr * 0.005), en = [];
       for (let i = 0; i + hop <= x.length; i += hop) {{ let s = 0; for (let k = i; k < i + hop; k++) s += x[k] * x[k] + y[k] * y[k]; en.push(Math.log10(1e-9 + s / hop)); }}
       const flux = en.map((v, i) => (i < 2 ? 0 : Math.max(0, v - en[i - 2])));

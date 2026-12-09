@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -33,6 +34,8 @@ from musicallab_engine.api.schemas import (
     MarkerUpdate,
     MixIn,
     ModelOut,
+    PcmFileOut,
+    PlaybackIn,
     ProjectCreate,
     ProjectOut,
     ProjectUpdate,
@@ -48,7 +51,8 @@ from musicallab_engine.ai_models import catalog
 from musicallab_engine.analysis import beats_job, grid
 from musicallab_engine.ai_models.downloader import JOB_TYPE as DOWNLOAD_JOB_TYPE
 from musicallab_engine.ai_models.downloader import is_installed
-from musicallab_engine.audio import formats
+from musicallab_engine.audio import ffmpeg as ffmpeg_tools
+from musicallab_engine.audio import formats, pcm_cache
 from musicallab_engine.audio.importer import JOB_TYPE as IMPORT_JOB_TYPE
 from musicallab_engine.config import Settings
 from musicallab_engine.db.models import (
@@ -317,6 +321,33 @@ def list_tracks(project_id: str, session: SessionDep) -> list[Track]:
     )
 
 
+@router.post("/projects/{project_id}/playback", response_model=list[PcmFileOut])
+def prepare_playback(project_id: str, body: PlaybackIn, session: SessionDep, settings: SettingsDep) -> list[PcmFileOut]:
+    """Makes sure each listed track of the project has its PCM cache at `sample_rate` (decoding
+    the missing ones in parallel, ~0.1-0.5 s per 4-min layer), then trims the other projects'
+    caches to the limit. Synchronous: the answer lists files that are complete."""
+    _get_project(session, project_id)
+    ids = list(dict.fromkeys(body.track_ids))
+    tracks = {
+        t.id: t
+        for t in session.scalars(select(Track).where(Track.project_id == project_id, Track.id.in_(ids)))
+    }
+    missing = [i for i in ids if i not in tracks]
+    if missing:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Track not found in this project")
+    session.expunge_all()  # the rows are only read below, from worker threads
+    try:
+        with ThreadPoolExecutor(max_workers=min(4, len(ids))) as pool:
+            files = list(pool.map(lambda i: pcm_cache.ensure(settings, tracks[i], body.sample_rate), ids))
+    except ffmpeg_tools.FFmpegNotFound as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from None
+    except pcm_cache.PcmCacheError as exc:
+        logger.warning("PCM cache failed for project %s: %s", project_id, exc)
+        raise HTTPException(status.HTTP_409_CONFLICT, f"Não foi possível preparar o áudio: {exc}") from None
+    pcm_cache.evict(settings, keep_project_id=project_id)
+    return [PcmFileOut(**vars(f)) for f in files]
+
+
 # -- markers -------------------------------------------------------------------------
 def _get_marker(session: Session, marker_id: str) -> Marker:
     marker = session.get(Marker, marker_id)
@@ -515,10 +546,13 @@ def delete_separation(separation_id: str, request: Request, settings: SettingsDe
         stems = separation_job.stems_of(session, separation_id)
         paths = [settings.data_dir / t.peaks_relative_path for t in stems if t.peaks_relative_path]
         stems_dir = settings.data_dir / separation.relative_dir
+        project_id = separation.project_id
+        stem_ids = [t.id for t in stems]
         session.expunge_all()  # stem tracks go by ON DELETE CASCADE (tracks.separation_id)
         session.execute(delete(Separation).where(Separation.id == separation_id))
     for path in paths:
         path.unlink(missing_ok=True)
+    pcm_cache.remove_tracks(settings, project_id, stem_ids)
     if stems_dir.is_dir() and stems_dir.is_relative_to(settings.projects_dir):
         shutil.rmtree(stems_dir, ignore_errors=True)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -97,17 +97,28 @@ interface Chunk {
   end: number;
 }
 
+/** Reads song frames [start, start + count) of every layer as [L0, R0, L1, R1, ...]. */
+export type FrameReader = (start: number, count: number) => Promise<Float32Array[]>;
+
 /**
  * The slice of the song held by the worklet. Song frame f is node time (f - baseFrame) / sampleRate.
- * Layer buffers go in as channels [L0, R0, L1, R1, ...] in `layers` order (mono doubled).
+ * Layer audio goes in as channels [L0, R0, L1, R1, ...] in layer order, read from the playback PCM
+ * cache (ADR-019). Reads start in parallel but are appended in order; `reset` discards reads
+ * still in flight.
  */
 export class StretchWindow {
   private baseFrame = 0;
   private chunks: Chunk[] = [];
+  /** End of what has been requested (appended or in flight). */
+  private requested = 0;
+  private generation = 0;
+  private appending: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly node: StretchNode,
     private readonly sampleRate: number,
+    private readonly read: FrameReader,
+    private readonly totalFrames: () => number,
   ) {}
 
   /** Song time (s) of node time 0. */
@@ -129,37 +140,56 @@ export class StretchWindow {
 
   /** Drops everything; node time 0 becomes song time `from` (frame-aligned). */
   reset(from: number): void {
+    this.generation += 1;
     void this.node.dropBuffers();
     this.baseFrame = Math.max(0, Math.floor(from * this.sampleRate));
+    this.requested = this.baseFrame;
     this.chunks = [];
+    this.appending = Promise.resolve();
   }
 
-  /** True when [from, to) can be served without a reset (`to` may still need topping up). */
+  /** True when song time `from` is held (appended), so the node can be scheduled there. */
   covers(from: number): boolean {
-    return this.chunks.length > 0 && from >= this.held.start && from <= this.held.end;
+    return this.chunks.length > 0 && from >= this.held.start && from < this.held.end;
   }
 
-  /** Appends song audio until `until` (s), in CHUNK_SECONDS buffers. */
-  topUp(until: number, layers: AudioBuffer[]): void {
-    const total = layers[0]?.length ?? 0;
+  /**
+   * Requests song audio until `until` (s), in pieces of at most CHUNK_SECONDS. Resolves when all
+   * of it is appended (or the window was reset meanwhile).
+   */
+  topUp(until: number): Promise<void> {
+    const total = this.totalFrames();
     const target = Math.min(Math.ceil(until * this.sampleRate), total);
     const chunk = Math.round(CHUNK_SECONDS * this.sampleRate);
-    let end = this.chunks.at(-1)?.end ?? this.baseFrame;
-    while (end < target) {
-      const n = Math.min(chunk, total - end);
-      const arrays: Float32Array[] = [];
-      for (const buffer of layers) {
-        for (let c = 0; c < 2; c++) {
-          const data = buffer.getChannelData(Math.min(c, buffer.numberOfChannels - 1));
-          const out = new Float32Array(n); // stems can be a few frames shorter: zero-padded
-          out.set(data.subarray(end, Math.min(end + n, data.length)));
-          arrays.push(out);
-        }
-      }
-      void this.node.addBuffers(arrays, arrays.map((a) => a.buffer));
-      this.chunks.push({ start: end, end: end + n });
-      end += n;
+    const generation = this.generation;
+    while (this.requested < target) {
+      const start = this.requested;
+      const n = Math.min(chunk, target - start);
+      this.requested += n;
+      const reading = this.read(start, n);
+      reading.catch(() => {}); // reported where it is awaited below
+      this.appending = this.appending.then(async () => {
+        const arrays = await reading;
+        if (generation !== this.generation) return;
+        void this.node.addBuffers(arrays, arrays.map((a) => a.buffer));
+        this.chunks.push({ start, end: start + n });
+      });
     }
+    const done = this.appending;
+    // A failed read stops the chain for this window; the next reset starts a new one.
+    this.appending = done.catch(() => {
+      if (generation === this.generation) this.requested = this.chunks.at(-1)?.end ?? this.baseFrame;
+    });
+    return done;
+  }
+
+  /** Releases everything (another path is playing). */
+  clear(): void {
+    if (this.chunks.length || this.requested !== this.baseFrame) this.reset(this.base);
+  }
+
+  get heldFrames(): number {
+    return this.chunks.reduce((sum, c) => sum + (c.end - c.start), 0);
   }
 
   /** Releases whole buffers that end before song time `before`. */

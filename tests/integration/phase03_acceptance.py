@@ -259,14 +259,16 @@ click_expr(button_with_text("Music Studio"))
 check("studio loads stems", wait(f"{STUDIO}.stemsStatus === 'ready'", 60))
 names = js("window.__mlabDev.engine.layerNames")
 check("6 stem layers + original", names == ["original", "drums", "bass", "other", "vocals", "guitar", "piano"], f"{names}")
-align = js("""(() => {
+# The engine plays the PCM cache in blocks (ADR-019): read the first 25 s of each layer from it.
+align = js("""(async () => {
   const e = window.__mlabDev.engine, s = window.__mlabDev.studio();
-  const orig = e.layerBuffer('original'); const stems = e.layerNames.filter(n => n !== 'original');
-  const gain = s.separation.output_gain; const sr = orig.sampleRate; const n = orig.length;
-  const lengths = stems.map(n2 => e.layerBuffer(n2).length);
-  const o = orig.getChannelData(0);
+  const stems = e.layerNames.filter(n => n !== 'original');
+  const gain = s.separation.output_gain; const sr = e.sampleRate; const frames = e.layerFrames('original');
+  const lengths = stems.map(n2 => e.layerFrames(n2));
+  const span = Math.min(frames / sr, 25);
+  const [o] = await e.readLayer('original', 0, span); const n = o.length;
   const sum = new Float32Array(n);
-  for (const name of stems) { const d = e.layerBuffer(name).getChannelData(0); for (let i = 0; i < n; i++) sum[i] += d[i] / gain; }
+  for (const name of stems) { const [d] = await e.readLayer(name, 0, span); for (let i = 0; i < n; i++) sum[i] += d[i] / gain; }
   const a = Math.floor(5 * sr), len = Math.floor(0.5 * sr), maxLag = 2000;
   let best = -Infinity, bestLag = 0;
   for (let lag = -maxLag; lag <= maxLag; lag++) {
@@ -275,7 +277,7 @@ align = js("""(() => {
   }
   let r = 0, p = 0; const b = Math.floor(2 * sr), c = Math.min(n, Math.floor(25 * sr));
   for (let i = b; i < c; i++) { const d = sum[i] - o[i]; r += d * d; p += o[i] * o[i]; }
-  return { sr, n, lengths, bestLag, residual: Math.sqrt(r / p) };
+  return { sr, n: frames, lengths, bestLag, residual: Math.sqrt(r / p) };
 })()""")
 print("  alignment:", align)
 check("stems have the original's length", all(abs(l - align["n"]) <= 1 for l in align["lengths"]), f"{align['n']} vs {align['lengths']}")
@@ -291,11 +293,12 @@ def peak_while(seconds):
 
 # Real songs can open with silence and bring the voice in late: start playback where the vocal stem is
 # loudest (5 s windows), so every listening mode below is measured over actual signal.
-start_at = js("""(() => {
-  const b = window.__mlabDev.engine.layerBuffer('vocals'); const d = b.getChannelData(0); const w = 5 * b.sampleRate;
+start_at = js("""(async () => {
+  const e = window.__mlabDev.engine; const sr = e.sampleRate;
+  const [d] = await e.readLayer('vocals', 0, e.layerFrames('vocals') / sr); const w = 5 * sr;
   let best = 0, bestAt = 0;
   for (let s = 0; s + w < d.length; s += w) { let e = 0; for (let i = s; i < s + w; i += 16) e += d[i] * d[i]; if (e > best) { best = e; bestAt = s; } }
-  return bestAt / b.sampleRate;
+  return bestAt / sr;
 })()""")
 js(f"window.__mlabDev.engine.seek({start_at})")
 print(f"  playback starts at {start_at:.1f}s (loudest vocal window)")

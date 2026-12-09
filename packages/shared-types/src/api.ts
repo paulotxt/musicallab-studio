@@ -231,3 +231,16 @@ export interface TrackMixPatch {
   muted?: boolean;
   soloed?: boolean;
 }
+
+/**
+ * POST /projects/{id}/playback: a layer decoded to raw float32 little-endian PCM, channels
+ * interleaved, at the AudioContext's rate (ADR-019). The app reads it in blocks (HTTP Range).
+ */
+export interface PcmFile {
+  track_id: string;
+  /** POSIX, relative to the engine data dir (projects/<id>/cache/pcm/...). */
+  relative_path: string;
+  frames: number;
+  sample_rate: number;
+  channels: number;
+}

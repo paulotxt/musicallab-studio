@@ -183,8 +183,34 @@ Limitações conhecidas da Fase 05:
 - Sem exportação com tempo ou tom (offline, F05+).
 - A memória do PCM continua como na F04 (≈ 23 MB por minuto por camada) até a etapa de decodificação sob demanda.
 
-## Etapa — Decodificação sob demanda ⬜ (separada da F05 por decisão do usuário)
-Requisito herdado da F04: hoje o PCM ocupa 23 MB por minuto por camada; o pior caso permitido (30 min, original + 6 stems) é ≈ 4,8 GB. O stretch já lê em blocos de 10 s (`StretchWindow`); falta o caminho direto e a origem dos blocos no disco.
+## Etapa — Decodificação sob demanda ✅ (2026-12-09, separada da F05 por decisão do usuário)
+Requisito herdado da F04: o PCM ocupava 23 MB por minuto por camada; o pior caso permitido (30 min, original + 6 stems) passava de 4,4 GB. Agora o motor mantém um cache PCM no disco e o WebView toca só blocos em volta da posição (ADR-019).
+- [x] Decisões do usuário: cache em float 32 bits; cache dos projetos fechados limitado a 2 GB (apaga o menos usado; o projeto aberto nunca perde cache).
+- [x] Motor: `audio/pcm_cache.py` e `POST /projects/{id}/playback` (FFmpeg → `f32le` estéreo na taxa do `AudioContext`, `.part` + `replace`, trava por arquivo, até 4 camadas em paralelo, limite de 2 GB). Apagar uma separação apaga o cache dos stems. Pytest: 146 passam, 3 pulados (12 testes novos).
+- [x] WebView:
+  - leitura por `Range` no `asset:` (blocos de 128.000 quadros, ≤ 1.024.000 bytes por resposta);
+  - worklet próprio `mlab-pcm-player` no caminho direto: blocos por quadro da música, início e wrap de loop exatos, bloco ausente = silêncio sem perder a sincronia;
+  - janela de 3 s atrás a 20 s à frente; o bloco do início é lido sozinho;
+  - `StretchWindow` lê os mesmos arquivos, de forma assíncrona e em ordem;
+  - início e seek assíncronos com reancoragem e cancelamento de passos velhos.
+- [x] Vitest: 118 testes. Typecheck limpo.
+- [x] Critério de aceitação no app real: **18/18** (`ondemand_acceptance.py` com "Laços" 4 stems e uma música de 29 min com 6 stems):
+  - PCM na memória: "Laços" 39 MB (F04: 457 MB); 29 min com 7 camadas: 61 MB no início, 27 MB perto do fim, 65 MB a 0,75×/+2 st, 61 MB no wrap de um loop da música inteira (inteira seria 4.476 MB);
+  - em 1×, saída do player e master esquerdo iguais ao arquivo PCM **amostra por amostra**: 479.552 amostras (9,99 s) seguidas, passando pelas emendas de 61,33, 64,00, 66,67 e 69,33 s; num loop de 70,5–72,9 s com emenda em 72,0 s, 6,98 s exatos passando por 2 wraps;
+  - na música de 29 min, também amostra por amostra: 9,98 s a partir de 1700 s (quadro 81.600.000, acima de 2^24), passando por 4 emendas; e um loop de 2,4 s que termina no último quadro (último bloco parcial de 107.764 quadros), 5,98 s passando por 2 wraps;
+  - seek até o som: 20–28 ms dentro da janela; 60–81 ms lendo do disco (161 ms antes de priorizar o bloco do início);
+  - fim da música detectado; 0,75×/+2 st toca perto do fim; nenhum underrun;
+  - processo de renderização do WebView2 com a música de 29 min aberta: 247–372 MB.
+- [x] Limite do cache nos dados reais: os projetos fora o último preparado somam 2040 MB (limite 2048 MB); nenhum `.part` sobrando.
+- [x] Regressão no app real: Fase 02 com 21/21, Fase 03 com 21/21, Fase 04 com 43/43, Fase 05 com 22/22, Voz refinada com 17/17. F03 e Voz refinada vieram do cache de separação, que pula as verificações de GPU e de segmentos (antes 23 e 19). A F05 falhou 1 vez no projeto 76db9629, cuja grade salva estava editada (425,6 BPM), e passou 22/22 num projeto "Laços" novo (137,95 BPM, 98,6 %). Os roteiros F03–F05 agora leem as camadas por `engine.readLayer`.
+- [x] CSP de produção (`tauri build --debug --no-bundle`): pela UI, os worklets `mlab-pcm-player` e `signalsmith-stretch` rodam sem `processorerror` e sem violação de CSP; som em 1× (pico 0,54) e a 0,95×/+2 st (pico 0,73). O gravador de teste e o `__mlabDev` não entram nesse build.
+- [ ] Audição pelo usuário: abrir uma música longa, seek, loop, velocidade e tom.
+
+Limitações conhecidas:
+- Com velocidade ≠ 1 e loop, o nó de stretch guarda a região inteira do loop (memória limitada pelo tamanho do loop, não da música).
+- O cache ocupa disco: 23 MB por minuto por camada (≈ 96 MB por camada de "Laços"; ≈ 4,4 GB para 30 min com 6 stems, enquanto o projeto está aberto).
+- A primeira abertura decodifica cada camada (0,1–0,4 s por camada de 4 min nesta máquina); depois é imediata.
+- O teste da grade de uma música real (F05) usa a grade salva: uma grade editada na UI (½×, 2×) faz o teste falhar. Rodar com um projeto sem edição.
 
 ## Fase 06 — Inteligência musical ⬜
 Acordes com timestamps e confiança, tonalidade, transposição de cifras, navegação, exportação de cifras, estrutura.

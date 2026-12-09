@@ -1,11 +1,14 @@
 // AudioEngine against a fake Web Audio graph with a controllable clock. Verifies what the engine
-// asks the audio graph to do (start offsets, loop points, gain) — real decoding/output is covered
-// by the in-app verification (docs/TESTING_STRATEGY.md).
+// asks the audio graph to do (player/stretch messages, loop points, gains) — real output is
+// covered by the in-app verification (docs/TESTING_STRATEGY.md).
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AudioEngine } from "./AudioEngine";
 import { EngineMediaAdapter } from "./EngineMediaAdapter";
+import type { PlayerFactory, PlayerNode } from "./pcmPlayer";
+import type { PlayerMessage, PlayerReport } from "./pcmPlayerCore";
+import type { PcmLayerSource } from "./pcmSource";
 import type { StretchNode } from "./stretch";
 
 class FakeParam {
@@ -32,7 +35,7 @@ class FakeParam {
 
 /** Records what the engine asks of the Signalsmith node. */
 class FakeStretch {
-  static last: FakeStretch;
+  static last: FakeStretch | undefined;
   channelInterpretation = "discrete";
   schedules: Record<string, unknown>[] = [];
   added: { channels: number; frames: number }[] = [];
@@ -64,32 +67,53 @@ class FakeStretch {
   }
 }
 
-const RATE = 1000; // fake sample rate: small buffers
-
-function fakeBuffer(duration = 100) {
-  const length = duration * RATE;
-  const data = new Float32Array(length).map((_, i) => i / RATE); // sample value = its song time
-  return { duration, sampleRate: RATE, length, numberOfChannels: 1, getChannelData: () => data };
-}
-
-class FakeSource {
-  buffer: unknown = null;
-  loop = false;
-  loopStart = 0;
-  loopEnd = 0;
-  onended: (() => void) | null = null;
-  started: { when: number; offset: number } | null = null;
-  stopped = false;
-  stopAt: number | null = null;
+/** Records the messages sent to the PCM player worklet. */
+class FakePlayer {
+  static last: FakePlayer;
+  messages: PlayerMessage[] = [];
+  port = {
+    postMessage: (m: PlayerMessage) => this.messages.push(m),
+    onmessage: null as ((event: MessageEvent<PlayerReport>) => void) | null,
+  };
+  constructor(public channels: number) {
+    FakePlayer.last = this;
+  }
   connect() {}
   disconnect() {}
-  start(when: number, offset: number) {
-    this.started = { when, offset };
+  plays() {
+    return this.messages.filter((m): m is Extract<PlayerMessage, { type: "play" }> => m.type === "play");
   }
-  stop(when?: number) {
-    if (when === undefined) this.stopped = true;
-    else this.stopAt = when;
+  lastOf(type: PlayerMessage["type"]) {
+    return this.messages.filter((m) => m.type === type).at(-1);
   }
+  heldBlocks() {
+    const held = new Set<number>();
+    for (const m of this.messages) {
+      if (m.type === "block") held.add(m.index);
+      else if (m.type === "drop") m.indices.forEach((i) => held.delete(i));
+      else if (m.type === "clear") held.clear();
+    }
+    return [...held].sort((a, b) => a - b);
+  }
+  report(frame = 0) {
+    this.port.onmessage?.({ data: { type: "time", frame, position: 0, underruns: 0, blocks: 0 } } as MessageEvent<PlayerReport>);
+  }
+}
+
+const fakePlayer: PlayerFactory = (_ctx, channels) => Promise.resolve(new FakePlayer(channels) as unknown as PlayerNode);
+const fakeStretch = (_ctx: BaseAudioContext, channels: number) => Promise.resolve(new FakeStretch(channels) as unknown as StretchNode);
+
+const RATE = 1000; // fake sample rate: small blocks of audio
+
+/** A layer of `seconds` of silence; `gate` (if set) holds every read until it resolves. */
+function layer(seconds = 100, gate?: () => Promise<void>): PcmLayerSource {
+  return {
+    frames: seconds * RATE,
+    read: async (_start, count) => {
+      if (gate) await gate();
+      return [new Float32Array(count), new Float32Array(count)];
+    },
+  };
 }
 
 class FakeAnalyser {
@@ -109,17 +133,16 @@ class FakeContext {
   currentTime = 0;
   state: AudioContextState = "running";
   destination = {};
-  sources: FakeSource[] = [];
   gains: { gain: FakeParam; connect(): void; disconnect(): void }[] = [];
   panners: { pan: FakeParam; connect(): void; disconnect(): void }[] = [];
   analysers: FakeAnalyser[] = [];
+  sampleRate = RATE;
   createStereoPanner() {
     const p = { pan: new FakeParam(), connect() {}, disconnect() {} };
     p.pan.value = 0;
     this.panners.push(p);
     return p;
   }
-  sampleRate = RATE;
   createChannelSplitter() {
     return { connect() {}, disconnect() {} };
   }
@@ -134,7 +157,7 @@ class FakeContext {
   constructor() {
     FakeContext.last = this;
   }
-  /** The master gain (created first); layer gains follow. */
+  /** The master gain (created first). */
   get gain() {
     return this.gains[0]!;
   }
@@ -142,14 +165,6 @@ class FakeContext {
     const g = { gain: new FakeParam(), connect() {}, disconnect() {}, channelCount: 2, channelCountMode: "max", channelInterpretation: "speakers" };
     this.gains.push(g);
     return g;
-  }
-  createBufferSource() {
-    const s = new FakeSource();
-    this.sources.push(s);
-    return s;
-  }
-  decodeAudioData() {
-    return Promise.resolve(fakeBuffer());
   }
   resume() {
     this.state = "running";
@@ -163,14 +178,18 @@ class FakeContext {
 
 let engine: AudioEngine;
 const ctx = () => FakeContext.last;
-const active = () => ctx().sources.at(-1)!;
+const player = () => FakePlayer.last;
+/** Lets pending reads and async steps finish. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 beforeEach(async () => {
+  FakeStretch.last = undefined;
   vi.stubGlobal("AudioContext", FakeContext);
   vi.stubGlobal("requestAnimationFrame", () => 1);
   vi.stubGlobal("cancelAnimationFrame", () => {});
-  engine = new AudioEngine((_ctx, channels) => Promise.resolve(new FakeStretch(channels) as unknown as StretchNode));
-  await engine.load(new ArrayBuffer(8));
+  engine = new AudioEngine(fakeStretch, fakePlayer);
+  await engine.load(layer());
+  await settle();
 });
 
 afterEach(() => {
@@ -178,28 +197,39 @@ afterEach(() => {
 });
 
 describe("AudioEngine", () => {
-  it("plays from the current position and follows the audio clock", async () => {
+  it("plays from the current position on the exact frame and follows the audio clock", async () => {
     ctx().currentTime = 5;
     await engine.play();
-    expect(active().started).toEqual({ when: 5, offset: 0 });
-    ctx().currentTime = 7.5;
+    expect(player().lastOf("play")).toMatchObject({ output: 5020, input: 0, loopStart: 0, loopEnd: 0, total: 100_000 });
+    expect(engine.anchorClock).toBeCloseTo(5.02);
+    expect(engine.position).toBe(0); // until the scheduled frame
+    ctx().currentTime = 7.52;
     expect(engine.position).toBeCloseTo(2.5);
     engine.pause();
-    expect(active().stopped).toBe(true);
+    expect(player().messages.at(-1)).toEqual({ type: "stop", output: 7520 });
     ctx().currentTime = 20;
     expect(engine.position).toBeCloseTo(2.5);
     await engine.play();
-    expect(active().started?.offset).toBeCloseTo(2.5);
+    expect(player().lastOf("play")).toMatchObject({ input: 2500, output: 20_020 });
   });
 
-  it("seeks while playing by restarting the source at the new offset", async () => {
+  it("seeks while playing by stopping and restarting the player at the new frame", async () => {
     await engine.play();
-    const first = active();
     engine.seek(42);
-    expect(first.stopped).toBe(true);
-    expect(active().started?.offset).toBe(42);
+    await settle();
+    expect(player().lastOf("play")).toMatchObject({ input: 42_000 });
     engine.seek(500);
-    expect(active().started?.offset).toBe(100);
+    await settle();
+    expect(player().lastOf("play")).toMatchObject({ input: 100_000 });
+  });
+
+  it("a newer seek wins over one still loading", async () => {
+    await engine.play();
+    const before = player().plays().length;
+    engine.seek(10);
+    engine.seek(20);
+    await settle();
+    expect(player().plays().slice(before).map((p) => p.input)).toEqual([20_000]);
   });
 
   it("stop returns to the start", async () => {
@@ -210,14 +240,13 @@ describe("AudioEngine", () => {
     expect(engine.position).toBe(0);
   });
 
-  it("loops with native loop points and jumps into the region", async () => {
+  it("loops with the player's loop points and jumps into the region", async () => {
     engine.seek(50);
     engine.setLoop({ start: 10, end: 20 });
     expect(engine.position).toBe(10);
     await engine.play();
-    expect(active()).toMatchObject({ loop: true, loopStart: 10, loopEnd: 20 });
-    expect(active().started?.offset).toBe(10);
-    ctx().currentTime += 12;
+    expect(player().lastOf("play")).toMatchObject({ input: 10_000, loopStart: 10_000, loopEnd: 20_000 });
+    ctx().currentTime = engine.anchorClock + 12;
     expect(engine.position).toBeCloseTo(12);
   });
 
@@ -230,20 +259,52 @@ describe("AudioEngine", () => {
     expect(onLoop).toHaveBeenCalled();
   });
 
-  it("ignores onended from a replaced source and finishes on the real end", async () => {
+  it("finishes on the real end, noticed by the player's reports", async () => {
     await engine.play();
-    const first = active();
-    engine.seek(10);
-    first.onended?.();
-    expect(engine.playing).toBe(true);
     const ended = vi.fn();
     engine.on("ended", ended);
-    active().onended?.();
+    ctx().currentTime = engine.anchorClock + 50;
+    player().report();
+    expect(engine.playing).toBe(true);
+    ctx().currentTime = engine.anchorClock + 100;
+    player().report();
     expect(engine.playing).toBe(false);
     expect(engine.position).toBe(100);
     expect(ended).toHaveBeenCalledOnce();
     await engine.play(); // play after the end restarts from 0
-    expect(active().started?.offset).toBe(0);
+    expect(player().lastOf("play")).toMatchObject({ input: 0 });
+  });
+
+  it("waits for the first block: the anchor moves to when the audio is there", async () => {
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    await engine.load(layer(100, () => gate));
+    ctx().currentTime = 1;
+    const playing = engine.play();
+    await settle();
+    expect(engine.anchorClock).toBeCloseTo(1.02);
+    expect(player().plays()).toHaveLength(0);
+    ctx().currentTime = 1.5; // the read took 0.5 s
+    open();
+    await playing;
+    expect(engine.anchorClock).toBeCloseTo(1.52);
+    expect(player().lastOf("play")).toMatchObject({ output: 1520, input: 0 });
+    expect(engine.position).toBe(0);
+  });
+
+  it("holds only the blocks around the position, and preloads them while paused", async () => {
+    await engine.load(layer(1000)); // 1,000,000 frames = 8 blocks of 128,000
+    await settle();
+    expect(player().heldBlocks()).toEqual([0]);
+    engine.seek(500); // 500,000-520,000 ahead, 497,000 behind
+    await settle();
+    expect(player().heldBlocks()).toEqual([3, 4]);
+    expect(engine.memory).toMatchObject({ playerBlocks: 2, playerBytes: 2 * 128_000 * 2 * 4 });
+    await engine.play();
+    ctx().currentTime = engine.anchorClock + 30; // position 530
+    player().report();
+    await settle();
+    expect(player().heldBlocks()).toEqual([4]);
   });
 
   it("applies volume and mute through the master gain", () => {
@@ -286,41 +347,39 @@ describe("EngineMediaAdapter", () => {
     expect(events).toEqual([]);
   });
 
-  it("starts every stem layer on the same audio frame and offset", async () => {
+  it("plays every stem layer from one node, so all start on the same frame", async () => {
     await engine.loadStems([
-      { name: "vocals", encoded: new ArrayBuffer(8) },
-      { name: "drums", encoded: new ArrayBuffer(8) },
+      { name: "vocals", source: layer() },
+      { name: "drums", source: layer() },
     ]);
+    await settle();
     expect(engine.layerNames).toEqual(["original", "vocals", "drums"]);
+    const block = player().messages.filter((m) => m.type === "block").at(-1) as Extract<PlayerMessage, { type: "block" }>;
+    expect(block.channels).toHaveLength(6);
     ctx().currentTime = 3;
     engine.seek(12);
+    const before = player().plays().length;
     await engine.play();
-    const started = ctx().sources.slice(-3).map((s) => s.started);
-    expect(started).toEqual([
-      { when: 3, offset: 12 },
-      { when: 3, offset: 12 },
-      { when: 3, offset: 12 },
-    ]);
-    // Changing what is heard does not restart sources.
-    const before = ctx().sources.length;
+    expect(player().plays().slice(before)).toEqual([expect.objectContaining({ output: 3020, input: 12_000 })]);
+    // Changing what is heard does not restart playback.
     engine.setLayerLevels({ original: 0, vocals: 1, drums: 0 });
-    expect(ctx().sources.length).toBe(before);
+    expect(player().plays().length).toBe(before + 1);
     expect(engine.layerLevel("vocals")).toBe(1);
     expect(engine.layerLevel("original")).toBe(0);
   });
 
-  it("mixer changes (gain, pan) ramp params without restarting sources", async () => {
+  it("mixer changes (gain, pan) ramp params without restarting playback", async () => {
     await engine.loadStems([
-      { name: "vocals", encoded: new ArrayBuffer(8) },
-      { name: "drums", encoded: new ArrayBuffer(8) },
+      { name: "vocals", source: layer() },
+      { name: "drums", source: layer() },
     ]);
     ctx().currentTime = 2;
     await engine.play();
     const anchor = engine.anchorClock;
-    const before = ctx().sources.length;
+    const before = player().plays().length;
     engine.setLayerLevels({ vocals: 0.25, drums: 0 });
     engine.setLayerPans({ vocals: -1, drums: 3, original: Number.NaN });
-    expect(ctx().sources.length).toBe(before);
+    expect(player().plays().length).toBe(before);
     expect(engine.anchorClock).toBe(anchor);
     expect(engine.layerPan("vocals")).toBe(-1);
     expect(engine.layerPan("drums")).toBe(1); // clamped
@@ -330,7 +389,7 @@ describe("EngineMediaAdapter", () => {
   });
 
   it("meters report the peak per channel of a layer and of the master", async () => {
-    await engine.loadStems([{ name: "vocals", encoded: new ArrayBuffer(8) }]);
+    await engine.loadStems([{ name: "vocals", source: layer() }]);
     // Analysers in creation order: master L/R, original L/R, vocals L/R.
     const [masterL, masterR, , , vocalsL, vocalsR] = ctx().analysers;
     masterL!.samples = [0.1, -0.6, 0.2];
@@ -346,23 +405,30 @@ describe("EngineMediaAdapter", () => {
   it("adding stems while playing restarts all layers at the current position", async () => {
     ctx().currentTime = 1;
     await engine.play();
-    ctx().currentTime = 4;
-    await engine.loadStems([{ name: "bass", encoded: new ArrayBuffer(8) }]);
-    const [a, b] = ctx().sources.slice(-2);
-    expect(a?.started).toEqual({ when: 4, offset: 3 });
-    expect(b?.started).toEqual({ when: 4, offset: 3 });
+    ctx().currentTime = 4.02;
+    await engine.loadStems([{ name: "bass", source: layer() }]);
+    expect(player().lastOf("play")).toMatchObject({ output: 4040, input: 3000 });
     expect(engine.layerLevel("bass")).toBe(0); // silent until a listening mode enables it
     engine.unloadStems();
+    await settle();
     expect(engine.layerNames).toEqual(["original"]);
-    expect(ctx().sources.at(-1)?.started).toEqual({ when: 4, offset: 3 });
+    expect(player().lastOf("play")).toMatchObject({ output: 4040, input: 3000 });
+  });
+
+  it("reads a layer's PCM for verification", async () => {
+    const [left, right] = (await engine.readLayer("original", 1, 0.5))!;
+    expect(left).toHaveLength(500);
+    expect(right).toHaveLength(500);
+    expect(await engine.readLayer("nope", 0, 1)).toBeNull();
+    expect(engine.layerFrames("original")).toBe(100_000);
   });
 });
 
 describe("AudioEngine speed and pitch (Phase 05)", () => {
-  const node = () => FakeStretch.last;
+  const node = () => FakeStretch.last!;
   const lastSchedule = () => node().schedules.at(-1)!;
 
-  it("stays on the bit-exact source path at 1x / 0 st", async () => {
+  it("stays on the PCM player at 1x / 0 st", async () => {
     await engine.setTempo(1, 0);
     await engine.play();
     expect(engine.stretchInfo.path).toBe("direct");
@@ -370,26 +436,26 @@ describe("AudioEngine speed and pitch (Phase 05)", () => {
   });
 
   it("plays through one stretch node, scheduled latency ahead, and advances at the speed", async () => {
-    await engine.loadStems([{ name: "vocals", encoded: new ArrayBuffer(8) }]);
+    await engine.loadStems([{ name: "vocals", source: layer() }]);
     await engine.setTempo(0.75, 3);
     expect(node().channels).toBe(14);
     ctx().currentTime = 10;
     engine.seek(40);
-    const sourcesBefore = ctx().sources.length;
+    const playsBefore = player().plays().length;
     await engine.play();
-    expect(ctx().sources.length).toBe(sourcesBefore); // no buffer sources on this path
+    expect(player().plays().length).toBe(playsBefore); // the player stays silent on this path
     expect(engine.stretchInfo.path).toBe("stretch");
     const when = 10 + 0.12 + 0.03;
     const base = 40 - 0.25;
     expect(lastSchedule()).toMatchObject({ active: true, rate: 0.75, semitones: 3, loopStart: 0, loopEnd: 0 });
     expect(lastSchedule()["output"]).toBeCloseTo(when);
     expect(lastSchedule()["input"]).toBeCloseTo(40 - base);
-    // Window: 2 layers × 2 channels, from 0.25 s before the start, 12 s × rate ahead.
+    await settle();
+    // Window: 2 layers × 2 channels, from 0.25 s before the start; first 2 s × rate, then up to 12 s × rate.
     expect(node().added.every((a) => a.channels === 4)).toBe(true);
-    // Whole 10 s buffers until 40 + 12 × 0.75 = 49 s is covered.
-    expect(node().added.map((a) => a.frames)).toEqual([10 * RATE]);
+    expect(node().added.map((a) => a.frames)).toEqual([1750, 7500]);
     expect(engine.stretchInfo.held?.start).toBeCloseTo(base);
-    expect(engine.stretchInfo.held?.end).toBeGreaterThanOrEqual(49);
+    expect(engine.stretchInfo.held?.end).toBeCloseTo(49);
     expect(engine.position).toBe(40); // frozen until the scheduled start
     ctx().currentTime = when + 4;
     expect(engine.position).toBeCloseTo(43);
@@ -428,17 +494,15 @@ describe("AudioEngine speed and pitch (Phase 05)", () => {
   it("switches direct → stretch → direct with a scheduled crossfade and continuous position", async () => {
     ctx().currentTime = 5;
     await engine.play();
-    const source = active();
-    ctx().currentTime = 8; // position 3
+    ctx().currentTime = 8.02; // position 3
     await engine.setTempo(1.25, 0);
-    const when = 8.15;
+    const when = 8.17;
     expect(engine.stretchInfo.path).toBe("stretch");
     expect(lastSchedule()["output"]).toBeCloseTo(when);
-    expect(lastSchedule()["input"]).toBeCloseTo(3.15 - (3.15 - 0.25));
-    expect(source.stopAt).toBeCloseTo(when + 0.02); // fades, then stops
-    expect(source.stopped).toBe(false);
+    expect(lastSchedule()["input"]).toBeCloseTo(3.15 - (3 - 0.25));
+    expect(player().messages.at(-1)).toEqual({ type: "stop", output: 8190 }); // fades, then stops
     expect(engine.position).toBeCloseTo(3); // still 1x until `when`
-    ctx().currentTime = 8.1;
+    ctx().currentTime = 8.12;
     expect(engine.position).toBeCloseTo(3.1);
     ctx().currentTime = when + 1;
     expect(engine.position).toBeCloseTo(4.4);
@@ -446,16 +510,33 @@ describe("AudioEngine speed and pitch (Phase 05)", () => {
     await engine.setTempo(1, 0);
     const back = when + 1 + 0.15;
     expect(engine.stretchInfo.path).toBe("direct");
-    expect(active().started?.when).toBeCloseTo(back);
-    expect(active().started?.offset).toBeCloseTo(4.4 + 0.15 * 1.25);
+    expect(player().lastOf("play")).toMatchObject({ output: Math.round(back * RATE), input: Math.round((4.4 + 0.15 * 1.25) * RATE) });
     expect(lastSchedule()).toMatchObject({ active: false });
     expect(lastSchedule()["output"]).toBeCloseTo(back + 0.03);
+  });
+
+  it("each path releases its audio once the other has taken over", async () => {
+    await engine.play();
+    await engine.setTempo(0.8, 0);
+    await settle();
+    expect(player().heldBlocks()).toEqual([0]);
+    ctx().currentTime = engine.anchorClock + 1;
+    player().report(); // stretch playing, fade done: the player lets go
+    expect(player().heldBlocks()).toEqual([]);
+    await engine.setTempo(1, 0);
+    await settle();
+    expect(engine.memory.stretchFrames).toBeGreaterThan(0);
+    ctx().currentTime = engine.anchorClock + 1;
+    player().report(); // direct again: the stretch window is cleared
+    expect(engine.memory.stretchFrames).toBe(0);
+    expect(player().heldBlocks()).toEqual([0]);
   });
 
   it("loops through the node's loop points and holds the whole region", async () => {
     await engine.setTempo(0.75, 0);
     engine.setLoop({ start: 10, end: 50 });
     await engine.play();
+    await settle();
     const s = lastSchedule();
     const base = 10 - 0.25;
     expect(s["loopStart"]).toBeCloseTo(10 - base);
@@ -466,9 +547,11 @@ describe("AudioEngine speed and pitch (Phase 05)", () => {
   it("refills ahead and releases audio behind from the worklet's time callback", async () => {
     await engine.setTempo(1.5, 0);
     await engine.play();
+    await settle();
     const start = engine.transport.anchorClock;
     ctx().currentTime = start + 20; // position 30
     node().onTime?.();
+    await settle();
     expect(engine.stretchInfo.held?.end).toBeGreaterThanOrEqual(30 + 30 * 1.5);
     expect(node().drops.at(-1)).toBeGreaterThan(0); // dropped buffers before 25 s
     ctx().currentTime = start + 100; // past the end
@@ -490,13 +573,13 @@ describe("AudioEngine speed and pitch (Phase 05)", () => {
   it("clamps speed and pitch, and a new song starts at 1x", async () => {
     await engine.setTempo(9, -40);
     expect([engine.rate, engine.semitones]).toEqual([1.5, -12]);
-    await engine.load(new ArrayBuffer(8));
+    await engine.load(layer());
     expect([engine.rate, engine.semitones]).toEqual([1, 0]);
   });
 
   it("returns to 1x and reports why when the stretch node cannot load", async () => {
-    const broken = new AudioEngine(() => Promise.reject(new Error("CSP: wasm bloqueado")));
-    await broken.load(new ArrayBuffer(8));
+    const broken = new AudioEngine(() => Promise.reject(new Error("CSP: wasm bloqueado")), fakePlayer);
+    await broken.load(layer());
     await expect(broken.setTempo(0.8, 0)).rejects.toThrow("wasm");
     expect([broken.rate, broken.semitones]).toEqual([1, 0]);
     expect(broken.stretchError).toContain("wasm");

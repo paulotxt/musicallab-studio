@@ -102,6 +102,22 @@ Progresso real de `download_model`: bytes baixados / total (até 97 %), depois "
 
 `POST /separations` passou a recusar com `400` um modelo que não é de separação. `DELETE /models/{id}` também recusa (`409`) enquanto há job de batidas ativo.
 
+## Rotas — Decodificação sob demanda (ADR-019)
+
+| Método | Caminho | Corpo | Resposta |
+|---|---|---|---|
+| POST | `/projects/{id}/playback` | `PlaybackIn` | `200 PcmFile[]` na ordem pedida: arquivo pronto (decodifica se faltar). `404` projeto ou faixa de outro projeto; `409` "Não foi possível preparar o áudio: …" (fonte ausente ou FFmpeg falhou); `422` taxa fora de 8000–192000, lista vazia ou com mais de 8 faixas, campo extra; `503` FFmpeg não encontrado |
+
+Depois de cada preparo, o cache PCM dos outros projetos acima de 2 GB é apagado do menos usado ao mais usado. `DELETE /separations/{id}` também apaga o cache dos stems.
+
+`PlaybackIn`: `{"sample_rate": 48000, "track_ids": ["uuid"]}`.
+
+### PcmFile
+```json
+{"track_id": "uuid", "relative_path": "projects/<id>/cache/pcm/<track>@48000.v1.f32", "frames": 11974252, "sample_rate": 48000, "channels": 2}
+```
+O arquivo é `f32le` estéreo intercalado, sem cabeçalho (`frames` = tamanho ÷ 8). O WebView o lê pelo `asset:` com `Range`.
+
 ### Beats
 ```json
 {"id": "uuid", "project_id": "uuid", "track_id": "uuid|null", "model_id": "beat_this_final0",

@@ -115,6 +115,25 @@ class MarkerCreate(BaseModel):
         return value
 
 
+class PlaybackIn(BaseModel):
+    """Layers to prepare for playback at the AudioContext's sample rate (ADR-019)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    sample_rate: int = Field(ge=8_000, le=192_000)
+    track_ids: list[str] = Field(min_length=1, max_length=8)
+
+
+class PcmFileOut(BaseModel):
+    """Raw float32 little-endian PCM, channels interleaved; read by the app with HTTP Range."""
+
+    track_id: str
+    relative_path: str
+    frames: int
+    sample_rate: int
+    channels: int
+
+
 class MixIn(BaseModel):
     """Partial update of one mixer channel. gain_db = MIX_MIN_DB means silence (−∞)."""
 

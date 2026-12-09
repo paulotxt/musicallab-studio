@@ -9,6 +9,7 @@ import type {
   ImportResult,
   Job,
   Marker,
+  PcmFile,
   Project,
   SeparateResult,
   Separation,
@@ -45,6 +46,12 @@ export const api = {
   importInto: (projectId: string, sourcePath: string) =>
     call<Job>("POST", `/projects/${encodeURIComponent(projectId)}/import`, { source_path: sourcePath }),
   listTracks: (projectId: string) => call<Track[]>("GET", `/projects/${encodeURIComponent(projectId)}/tracks`),
+  /** Decodes the layers to the playback PCM cache if needed (ADR-019). */
+  preparePlayback: (projectId: string, sampleRate: number, trackIds: string[]) =>
+    call<PcmFile[]>("POST", `/projects/${encodeURIComponent(projectId)}/playback`, {
+      sample_rate: sampleRate,
+      track_ids: trackIds,
+    }),
 
   listMarkers: (projectId: string) => call<Marker[]>("GET", `/projects/${encodeURIComponent(projectId)}/markers`),
   createMarker: (projectId: string, timeS: number, label?: string) =>

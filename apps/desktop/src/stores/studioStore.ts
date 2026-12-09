@@ -2,7 +2,7 @@ import type { Marker, Project, Separation, Track } from "@musicallab/shared-type
 import { create } from "zustand";
 
 import { audioEngine } from "../audio/engineInstance";
-import { fetchAudio, fetchPeaks } from "../audio/projectFiles";
+import { fetchPeaks, pcmLayer } from "../audio/projectFiles";
 import type { LoopRegion } from "../audio/transport";
 import {
   type ChannelMix,
@@ -189,10 +189,12 @@ export const useStudioStore = create<StudioState>((set, get) => {
         set({ project, track, markers, loadingLabel: "Lendo forma de onda" });
         const peaks = await fetchPeaks(dataDir, track);
         if (stale()) return;
-        set({ peaks: Float32Array.from(peaks.data), loadingLabel: "Decodificando áudio" });
-        const encoded = await fetchAudio(dataDir, track);
+        set({ peaks: Float32Array.from(peaks.data), loadingLabel: "Preparando áudio" });
+        const rate = audioEngine.contextSampleRate;
+        const [pcm] = await api.preparePlayback(project.id, rate, [track.id]);
         if (stale()) return;
-        await audioEngine.load(encoded);
+        if (!pcm) throw new Error("O motor não preparou o áudio");
+        await audioEngine.load(pcmLayer(dataDir, pcm, rate));
         if (stale()) return;
         set({ status: "ready", loadingLabel: null });
         void get().loadStems(null);
@@ -230,12 +232,20 @@ export const useStudioStore = create<StudioState>((set, get) => {
         }
         set({ stemsStatus: "loading", stemsError: null });
         const stems = separation.stems.filter((s) => s.stem_name);
-        const [audio, peaks] = await Promise.all([
-          Promise.all(stems.map(async (s) => ({ name: s.stem_name as string, encoded: await fetchAudio(dataDir, s) }))),
+        const rate = audioEngine.contextSampleRate;
+        const [pcm, peaks] = await Promise.all([
+          api.preparePlayback(project.id, rate, stems.map((s) => s.id)),
           Promise.all(stems.map(async (s) => [s.stem_name as string, Float32Array.from((await fetchPeaks(dataDir, s)).data)] as const)),
         ]);
         if (stale()) return;
-        await audioEngine.loadStems(audio);
+        const byTrack = new Map(pcm.map((p) => [p.track_id, p]));
+        await audioEngine.loadStems(
+          stems.map((s) => {
+            const file = byTrack.get(s.id);
+            if (!file) throw new Error("O motor não preparou o áudio dos stems");
+            return { name: s.stem_name as string, source: pcmLayer(dataDir, file, rate) };
+          }),
+        );
         if (stale()) return;
         set({
           separation,
