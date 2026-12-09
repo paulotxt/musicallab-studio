@@ -19,7 +19,11 @@ from musicallab_engine import API_VERSION, __version__
 from musicallab_engine.api.deps import get_job_manager, get_session, get_settings
 from musicallab_engine.api.schemas import (
     SETTING_KEY_PATTERN,
+    AnalyzeBeatsIn,
+    AnalyzeBeatsOut,
     AudioFormatOut,
+    BeatsEdit,
+    BeatsOut,
     HealthOut,
     ImportIn,
     ImportOut,
@@ -41,6 +45,7 @@ from musicallab_engine.api.schemas import (
     TrackOut,
 )
 from musicallab_engine.ai_models import catalog
+from musicallab_engine.analysis import beats_job, grid
 from musicallab_engine.ai_models.downloader import JOB_TYPE as DOWNLOAD_JOB_TYPE
 from musicallab_engine.ai_models.downloader import is_installed
 from musicallab_engine.audio import formats
@@ -48,6 +53,7 @@ from musicallab_engine.audio.importer import JOB_TYPE as IMPORT_JOB_TYPE
 from musicallab_engine.config import Settings
 from musicallab_engine.db.models import (
     ACTIVE_JOB_STATUSES,
+    Analysis,
     InstalledModel,
     JobStatus,
     Marker,
@@ -388,7 +394,7 @@ def _model_out(session: Session, settings: Settings, spec: catalog.ModelSpec) ->
     job = _active_job(session, DOWNLOAD_JOB_TYPE, model_id=spec.id)
     return ModelOut(
         id=spec.id, family=spec.family, name=spec.name, description=spec.description,
-        version=spec.version, license=spec.license, recommended=spec.recommended,
+        version=spec.version, license=spec.license, recommended=spec.recommended, kind=spec.kind,
         sources=list(spec.sources), size_bytes=spec.size_bytes, installed=installed,
         installed_at=row.installed_at if row is not None and installed else None,
         download_job=JobOut.model_validate(job) if job is not None else None,
@@ -421,9 +427,10 @@ def remove_model(model_id: str, request: Request, settings: SettingsDep) -> Resp
     spec = _spec_or_404(model_id)
     factory: sessionmaker[Session] = request.app.state.session_factory
     with factory.begin() as session:
-        if _active_job(session, DOWNLOAD_JOB_TYPE, model_id=spec.id) is not None or _active_job(
-            session, separation_job.JOB_TYPE, model_id=spec.id
-        ) is not None:
+        if any(
+            _active_job(session, job_type, model_id=spec.id) is not None
+            for job_type in (DOWNLOAD_JOB_TYPE, separation_job.JOB_TYPE, beats_job.JOB_TYPE)
+        ):
             raise HTTPException(status.HTTP_409_CONFLICT, "O modelo está em uso")
         for row in session.scalars(select(InstalledModel).where(InstalledModel.name == spec.id)):
             session.delete(row)
@@ -473,6 +480,8 @@ def start_separation(
 ) -> SeparateOut:
     """202 with a job, or 200 with the existing separation when an identical one is cached."""
     spec = _spec_or_404(body.model_id)
+    if spec.kind != "separation":
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"{spec.name} não é um modelo de separação")
     factory: sessionmaker[Session] = request.app.state.session_factory
     with factory() as session:
         _get_project(session, project_id)
@@ -537,6 +546,106 @@ def reset_separation_mix(separation_id: str, session: SessionDep) -> SeparationO
         track.gain_db, track.pan, track.muted, track.soloed = 0.0, 0.0, False, False
     session.flush()
     return _separation_out(session, separation)
+
+
+# -- beats (Phase 05) ----------------------------------------------------------------
+def _beats_out(row: Analysis) -> BeatsOut:
+    data = json.loads(row.data_json)
+    detected = data["detected"]
+    return BeatsOut(
+        id=row.id, project_id=row.project_id, track_id=row.track_id, model_id=data["model_id"],
+        device=data["device"], processing_s=data["processing_s"], bpm=data["bpm"],
+        beats_per_bar=data["beats_per_bar"], beats=data["beats"], downbeats=data["downbeats"],
+        detected_bpm=grid.summary(detected["beats"], detected["downbeats"])["bpm"],  # type: ignore[arg-type]
+        detected_beat_count=len(detected["beats"]), edited=data["edited"], created_at=row.created_at,
+    )
+
+
+def _beats_row(session: Session, analysis_id: str) -> Analysis:
+    row = session.get(Analysis, analysis_id)
+    if row is None or row.analysis_type != beats_job.ANALYSIS_TYPE:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Analysis not found")
+    return row
+
+
+@router.get("/projects/{project_id}/beats", response_model=BeatsOut | None)
+def get_beats(project_id: str, session: SessionDep) -> BeatsOut | None:
+    """The newest beat grid of the project, or null when it was never analysed."""
+    _get_project(session, project_id)
+    row = beats_job.latest(session, project_id)
+    return _beats_out(row) if row is not None else None
+
+
+@router.post("/projects/{project_id}/beats", response_model=AnalyzeBeatsOut)
+def analyze_beats(
+    project_id: str,
+    body: AnalyzeBeatsIn,
+    request: Request,
+    response: Response,
+    settings: SettingsDep,
+    manager: JobManagerDep,
+) -> AnalyzeBeatsOut:
+    """202 with a job; 200 with the grid when this song was already analysed with this model
+    (in this project, or in another one: then the detected grid is copied, edits are not)."""
+    spec = _spec_or_404(body.model_id)
+    if spec.kind != "beats":
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"{spec.name} não é um modelo de batidas")
+    factory: sessionmaker[Session] = request.app.state.session_factory
+    with factory.begin() as session:
+        _get_project(session, project_id)
+        original = _original_track(session, project_id)
+        if original is None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Importe uma música antes de analisar")
+        if is_installed(session, spec) is None or not catalog.files_present(settings.models_dir, spec):
+            raise HTTPException(status.HTTP_409_CONFLICT, f"O modelo {spec.name} não está instalado")
+        key = beats_job.compute_cache_key(original, spec)
+        cached = beats_job.find_cached(session, key, project_id)
+        if cached is None and (other := beats_job.find_cached(session, key)) is not None:
+            cached = beats_job.copy_for_project(session, other, project_id, original.id)
+        if cached is not None:
+            response.status_code = status.HTTP_200_OK
+            return AnalyzeBeatsOut(job=None, beats=_beats_out(cached))
+        if _active_job(session, beats_job.JOB_TYPE, project_id=project_id) is not None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Já existe uma análise em andamento neste projeto")
+    job_id = manager.submit(
+        beats_job.JOB_TYPE, {"project_id": project_id, "model_id": spec.id}, project_id=project_id
+    )
+    response.status_code = status.HTTP_202_ACCEPTED
+    return AnalyzeBeatsOut(job=_job_out(factory, job_id), beats=None)
+
+
+@router.put("/analyses/{analysis_id}/beats", response_model=BeatsOut)
+def edit_beats(analysis_id: str, body: BeatsEdit, session: SessionDep) -> BeatsOut:
+    """Replaces the grid in use with the user's corrected one; the detected grid is kept."""
+    row = _beats_row(session, analysis_id)
+    track = session.get(Track, row.track_id) if row.track_id else None
+    duration = (track.duration_s if track is not None else None) or 0.0
+    try:
+        beats, downbeats = grid.validate(body.beats, body.downbeats, duration)
+    except grid.GridError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+    data = json.loads(row.data_json)
+    data.update(beats=beats, downbeats=downbeats, edited=True, **grid.summary(beats, downbeats))
+    if body.beats_per_bar is not None:
+        data["beats_per_bar"] = body.beats_per_bar
+    row.data_json = json.dumps(data)
+    session.flush()
+    return _beats_out(row)
+
+
+@router.post("/analyses/{analysis_id}/beats/reset", response_model=BeatsOut)
+def reset_beats(analysis_id: str, session: SessionDep) -> BeatsOut:
+    """Back to the grid the model detected."""
+    row = _beats_row(session, analysis_id)
+    data = json.loads(row.data_json)
+    detected = data["detected"]
+    data.update(
+        beats=detected["beats"], downbeats=detected["downbeats"], edited=False,
+        **grid.summary(detected["beats"], detected["downbeats"]),
+    )
+    row.data_json = json.dumps(data)
+    session.flush()
+    return _beats_out(row)
 
 
 # -- jobs ----------------------------------------------------------------------------

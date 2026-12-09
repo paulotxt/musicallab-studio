@@ -46,12 +46,16 @@ function ModelCard({ model }: { model: AiModel }) {
         <span className="ml-auto text-xs text-text-muted">{formatBytes(model.size_bytes)}</span>
       </div>
       <p className="text-xs text-text-muted">{model.description}</p>
-      <StemChips sources={model.sources} />
+      {model.kind === "beats" ? (
+        <span className="w-fit rounded-sm border border-border px-1.5 py-0.5 text-[11px] text-text-muted">Usado no painel Tempo do Studio</span>
+      ) : (
+        <StemChips sources={model.sources} />
+      )}
       <div className="flex items-center gap-2 text-xs">
         {model.installed ? (
           <>
             <span className="text-success">Instalado</span>
-            <span className="text-text-muted">· Demucs {model.version} · {model.license}</span>
+            <span className="text-text-muted">· versão {model.version} · {model.license}</span>
             <Button compact variant="ghost" className="ml-auto" icon={<Trash2 size={12} />} onClick={() => setConfirm(true)}>
               Remover
             </Button>
@@ -143,7 +147,7 @@ export function SeparationScreen() {
   }, [engineReady]);
 
   const withSong = useMemo(() => projects.filter((p) => p.original_filename), [projects]);
-  const installed = models.filter((m) => m.installed);
+  const installed = models.filter((m) => m.installed && m.kind === "separation");
   const selectedProject = withSong.find((p) => p.id === projectId) ?? null;
   const selectedModel = installed.find((m) => m.id === modelId) ?? installed.find((m) => m.recommended) ?? installed[0] ?? null;
   const running = isActive(job);

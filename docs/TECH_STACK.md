@@ -25,8 +25,8 @@ Versões registradas na máquina de desenvolvimento em 2026-12-04. As versões e
 | Ícones | lucide-react | ISC |
 | Waveform | WaveSurfer.js 8.1.1 + plugins Regions e Timeline | Só desenha: picos pré-computados pelo motor Python; o áudio toca no `AudioEngine` (ADR-011) |
 | Diálogo de arquivos | tauri-plugin-dialog 2.9 | Só a permissão `dialog:allow-open`; o caminho escolhido é validado pelo motor |
-| Áudio tempo real | Web Audio API (`AudioEngine`, F02); Tone.js avaliado para agendamento do metrônomo [F05] | Relógio único do `AudioContext` |
-| Time-stretch/pitch tempo real | Signalsmith Stretch (MIT, WASM) [F05] — candidato | Ver `LICENSE_AUDIT.md`; alternativa ao Rubber Band (GPL) |
+| Áudio tempo real | Web Audio API (`AudioEngine`, F02); metrônomo e count-in agendados no próprio relógio do `AudioContext` (F05, sem Tone.js) | Relógio único do `AudioContext` |
+| Time-stretch/pitch tempo real | Signalsmith Stretch 1.3.2 (MIT, WASM em `AudioWorklet`, F05, ADR-018) | Ver `LICENSE_AUDIT.md`; alternativa ao Rubber Band (GPL) |
 
 ## Motor Python
 
@@ -37,7 +37,7 @@ Versões registradas na máquina de desenvolvimento em 2026-12-04. As versões e
 | Sistema | psutil (CPU, RAM, disco, PID pai) |
 | IA | PyTorch 2.14.1+cu130, **validado** em 2026-12-04: `cuda_available` e `cuda_functional` verdadeiros na RTX 4060. Demucs 4.0.1 (F03), instalado com `--no-deps` (ver `requirements.lock`) |
 | Atenção | torchaudio 2.11.0 não acompanha o torch 2.14.1. O caminho de separação o importa (via openunmix/Demucs) e funcionou na GPU e na CPU nos testes da F03, mas não chama operações do torchaudio diretamente. Reavaliar ao atualizar o torch |
-| Análise | NumPy, SciPy, librosa [F05/F06] |
+| Análise | NumPy, SciPy; beat-this 1.1.0 para batidas (F05); librosa [F06] |
 | Áudio offline | FFmpeg via subprocesso com argumentos fixos [F02] |
 | Testes | pytest + httpx |
 | Empacotamento | PyInstaller (sidecar) [F07] |

@@ -36,11 +36,11 @@ SOURCES = ("drums", "bass", "other", "vocals")
 # -- manifest ------------------------------------------------------------------------------
 def test_manifest_pins_every_file() -> None:
     m = catalog.manifest()
-    assert set(m.models) == {"htdemucs", "htdemucs_ft", "htdemucs_6s", "vocals_refined"}
+    assert set(m.models) == {"htdemucs", "htdemucs_ft", "htdemucs_6s", "vocals_refined", "beat_this_final0"}
     for spec in m.models.values():
         assert spec.files
         for f in spec.files:
-            if f.name == "MelBandRoformer.ckpt":  # see test_roformer.py
+            if f.name in {"MelBandRoformer.ckpt", "final0.ckpt"}:  # see test_roformer.py, test_beats.py
                 continue
             assert f.url.startswith("https://dl.fbaipublicfiles.com/")
             assert f.url.endswith("/" + f.name)
@@ -527,7 +527,12 @@ def test_gpu_queue_runs_one_job_at_a_time(app: FastAPI) -> None:
 REAL_DIR = os.environ.get("MLAB_TEST_MODELS_DIR")
 
 
-@pytest.mark.skipif(not REAL_DIR, reason="MLAB_TEST_MODELS_DIR not set (real Demucs weights)")
+def _has_htdemucs(directory: str | None) -> bool:
+    spec = catalog.get_spec("htdemucs")
+    return bool(directory) and spec is not None and all((Path(directory) / f.name).is_file() for f in spec.files)
+
+
+@pytest.mark.skipif(not _has_htdemucs(REAL_DIR), reason="MLAB_TEST_MODELS_DIR without the htdemucs files")
 def test_real_htdemucs_separates(tmp_path: Path) -> None:
     models_dir = tmp_path / "models"
     (models_dir / "demucs").mkdir(parents=True)

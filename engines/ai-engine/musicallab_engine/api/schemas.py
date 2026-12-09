@@ -189,6 +189,8 @@ class ModelOut(BaseModel):
     version: str
     license: str
     recommended: bool
+    # "separation" or "beats" (F05): which screen uses the model.
+    kind: str
     sources: list[str]
     size_bytes: int
     installed: bool
@@ -220,3 +222,42 @@ class SeparateOut(BaseModel):
 
     job: JobOut | None
     separation: SeparationOut | None
+
+
+# -- beats (Phase 05, ADR-018) ---------------------------------------------------------
+class BeatsOut(BaseModel):
+    id: str
+    project_id: str
+    track_id: str | None
+    model_id: str
+    device: str
+    processing_s: float
+    bpm: float | None
+    beats_per_bar: int
+    beats: list[float]
+    downbeats: list[float]
+    detected_bpm: float | None
+    detected_beat_count: int
+    edited: bool
+    created_at: datetime
+
+
+class AnalyzeBeatsIn(BaseModel):
+    model_id: str = Field(pattern=r"^[a-z0-9_]{1,64}$")
+
+
+class AnalyzeBeatsOut(BaseModel):
+    """Either a job was started, or the song was already analysed (here or in another project)."""
+
+    job: JobOut | None
+    beats: BeatsOut | None
+
+
+class BeatsEdit(BaseModel):
+    """The whole edited grid (the UI applies half/double/shift/tap and sends the result)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    beats: list[float] = Field(max_length=20_000)
+    downbeats: list[float] = Field(max_length=20_000)
+    beats_per_bar: int | None = Field(default=None, ge=1, le=12)

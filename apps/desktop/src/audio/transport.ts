@@ -11,8 +11,15 @@ export interface TransportState {
   playing: boolean;
   /** Song position (s) at `anchorClock`. When paused, the position itself. */
   anchorPosition: number;
-  /** Audio-clock time (s) when playback (re)started from `anchorPosition`. */
+  /**
+   * Audio-clock time (s) when playback (re)started from `anchorPosition`, or when the last speed
+   * change takes effect. It can lie slightly in the future: a change scheduled ahead (Phase 05).
+   */
   anchorClock: number;
+  /** Song seconds per audio-clock second from `anchorClock` on (1 = normal speed). */
+  rate: number;
+  /** Song seconds per clock second before `anchorClock` (the previous speed; 0 = not yet started). */
+  leadRate: number;
   loop: LoopRegion | null;
 }
 
@@ -20,7 +27,7 @@ export interface TransportState {
 export const MIN_LOOP_SECONDS = 0.05;
 
 export function initialState(duration: number): TransportState {
-  return { duration, playing: false, anchorPosition: 0, anchorClock: 0, loop: null };
+  return { duration, playing: false, anchorPosition: 0, anchorClock: 0, rate: 1, leadRate: 0, loop: null };
 }
 
 export function clampTime(time: number, duration: number): number {
@@ -45,7 +52,9 @@ export function isInsideLoop(time: number, loop: LoopRegion): boolean {
  */
 export function positionAt(state: TransportState, clock: number): number {
   if (!state.playing) return state.anchorPosition;
-  const raw = state.anchorPosition + Math.max(0, clock - state.anchorClock);
+  const elapsed = clock - state.anchorClock;
+  if (elapsed < 0) return Math.max(0, state.anchorPosition + elapsed * state.leadRate);
+  const raw = state.anchorPosition + elapsed * state.rate;
   const { loop } = state;
   if (loop && state.anchorPosition < loop.end && raw >= loop.end) {
     const length = loop.end - loop.start;

@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 
 import { audioEngine } from "../../audio/engineInstance";
+import { useBeatsStore } from "../../stores/beatsStore";
 import { useStudioStore } from "../../stores/studioStore";
 import { SKIP_SECONDS } from "./TransportBar";
 
@@ -87,7 +88,7 @@ export function useStudioShortcuts(enabled: boolean): void {
       const studio = useStudioStore.getState();
       switch (action.type) {
         case "toggle":
-          void audioEngine.toggle();
+          void useBeatsStore.getState().togglePlay();
           break;
         case "seek":
           audioEngine.seek(action.to === "start" ? 0 : audioEngine.duration);

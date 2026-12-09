@@ -6,6 +6,7 @@
 import { useEffect, useRef } from "react";
 
 import { audioEngine } from "../../audio/engineInstance";
+import { useBeatsStore } from "../../stores/beatsStore";
 import { useStudioStore } from "../../stores/studioStore";
 import { dbToGain, FADER_STEP_DB, formatDb, isAudible, MAX_DB, MIN_DB, NEUTRAL_MIX } from "../mixer/mix";
 import { stemColor, stemLabel } from "../separation/stems";
@@ -13,6 +14,7 @@ import { drawLane, timeAtX } from "./laneDraw";
 import { waveView } from "./waveView";
 
 const LANE_HEIGHT = 44;
+const NO_BARS: number[] = [];
 
 function LaneCanvas({ name }: { name: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -27,6 +29,7 @@ function LaneCanvas({ name }: { name: string }) {
       const view = waveView();
       const studio = useStudioStore.getState();
       const peaks = studio.stemPeaks[name];
+      const downbeats = useBeatsStore.getState().beats?.downbeats ?? NO_BARS;
       const duration = audioEngine.duration;
       if (!view || !peaks || duration <= 0) return;
       const ratio = window.devicePixelRatio || 1;
@@ -37,7 +40,7 @@ function LaneCanvas({ name }: { name: string }) {
       const audible = studio.listen === "stems" && isAudible(name, studio.mix);
       // Repaint only when something visible changed (always while playing: the playhead moves).
       const key = [width, height, view.scrollPx, view.pxPerSec, position, channel.gainDb, audible, studio.selection?.start,
-        studio.selection?.end, studio.loopOn, studio.markers.length, peaks.length].join("|");
+        studio.selection?.end, studio.loopOn, studio.markers.length, peaks.length, downbeats.length, downbeats[0]].join("|");
       if (key === lastKey) return;
       lastKey = key;
       if (canvas.width !== width || canvas.height !== height) {
@@ -58,6 +61,7 @@ function LaneCanvas({ name }: { name: string }) {
         selection: studio.selection,
         loopOn: studio.loopOn,
         markers: studio.markers.map((m) => m.time_s),
+        downbeats,
       });
     };
     frame = requestAnimationFrame(tick);

@@ -15,7 +15,7 @@ const NAV: { id: ScreenId; label: string; icon: LucideIcon; phase?: string }[] =
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
   { id: "studio", label: "Music Studio", icon: AudioLines },
   { id: "separation", label: "Separação", icon: Split },
-  { id: "analysis", label: "Análise", icon: BarChart3, phase: "F05" },
+  { id: "analysis", label: "Análise", icon: BarChart3, phase: "F06" },
   { id: "settings", label: "Configurações", icon: Settings },
 ];
 
@@ -34,9 +34,9 @@ function Screen({ id }: { id: ScreenId }) {
         <PhaseNotice
           icon={BarChart3}
           title="Análise musical"
-          phase="Fases 05–06"
-          description="BPM, batidas, metrônomo e count-in na Fase 05; acordes, tonalidade e estrutura na Fase 06. Estimativas sempre exibidas com grau de confiança."
-          items={["BPM e batidas", "Metrônomo", "Count-in", "Acordes com timestamps", "Tonalidade", "Estrutura"]}
+          phase="Fase 06"
+          description="BPM, batidas, metrônomo e count-in já estão no painel Tempo do Music Studio (Fase 05). Acordes, tonalidade e estrutura chegam na Fase 06. Estimativas sempre exibidas com grau de confiança."
+          items={["Acordes com timestamps", "Tonalidade", "Transposição de cifras", "Estrutura"]}
         />
       );
   }

@@ -19,7 +19,9 @@ MANIFEST_PATH = Path(__file__).with_name("manifest.json")
 _CHUNK = 1024 * 1024
 # "demucs": one Demucs model or bag. "vocals_refined" (ADR-017): files[0] is the Mel-Band RoFormer
 # vocal model, files[1] the HT Demucs model applied to the instrumental (mix minus vocals).
-PIPELINES = ("demucs", "vocals_refined")
+# "beat_this" (F05, ADR-018): beat/downbeat tracker; a "beats" model, not a separation model.
+PIPELINES = ("demucs", "vocals_refined", "beat_this")
+KIND_OF_PIPELINE = {"demucs": "separation", "vocals_refined": "separation", "beat_this": "beats"}
 VOCALS_REFINED_SOURCES = ("drums", "bass", "other", "vocals")
 
 
@@ -45,6 +47,10 @@ class ModelSpec:
     files: tuple[ModelFile, ...]
     weights: tuple[tuple[float, ...], ...] | None
     pipeline: str = "demucs"
+
+    @property
+    def kind(self) -> str:
+        return KIND_OF_PIPELINE[self.pipeline]
 
     @property
     def size_bytes(self) -> int:
@@ -87,6 +93,8 @@ def _parse(data: dict) -> Manifest:  # type: ignore[type-arg]
             version=raw["version"], license=raw["license"], recommended=bool(raw["recommended"]),
             sources=tuple(raw["sources"]), files=files, weights=weights, pipeline=pipeline,
         )
+        if pipeline == "beat_this" and (len(files) != 1 or spec.sources):
+            raise ValueError(f"invalid beat_this model {spec.id}")
         if pipeline == "vocals_refined" and (len(files) != 2 or spec.sources != VOCALS_REFINED_SOURCES):
             raise ValueError(f"invalid vocals_refined model {spec.id}")
         if weights is not None and (

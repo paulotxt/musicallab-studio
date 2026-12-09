@@ -8,9 +8,12 @@ import { formatBytes } from "../../lib/format";
 import { useEngineStore } from "../../stores/engineStore";
 import { useNavStore } from "../../stores/navStore";
 import { useProjectsStore } from "../../stores/projectsStore";
+import { useBeatsStore } from "../../stores/beatsStore";
 import { useSeparationStore } from "../../stores/separationStore";
 import { useStudioStore } from "../../stores/studioStore";
 import { ImportButton } from "../import/ImportControls";
+import { BeatStrip } from "../tempo/BeatStrip";
+import { TempoPanel } from "../tempo/TempoPanel";
 import { MixerPanel } from "../mixer/MixerPanel";
 import { MarkersPanel } from "./MarkersPanel";
 import { SHORTCUTS, useStudioShortcuts } from "./shortcuts";
@@ -100,6 +103,11 @@ export function StudioScreen() {
   useEffect(() => {
     if (engineReady && useSeparationStore.getState().models.length === 0) void useSeparationStore.getState().loadModels();
   }, [engineReady]);
+  const readyProjectId = status === "ready" ? (project?.id ?? null) : null;
+  useEffect(() => {
+    if (readyProjectId) void useBeatsStore.getState().load(readyProjectId);
+    else useBeatsStore.getState().clear();
+  }, [readyProjectId]);
   useStudioShortcuts(status === "ready");
 
   if (!projectId || status === "empty") return <EmptyStudio engineReady={engineReady} />;
@@ -138,6 +146,7 @@ export function StudioScreen() {
           {status === "ready" && (
             <div className="rounded-md border border-border bg-surface p-2">
               <Waveform />
+              <BeatStrip />
               <StemLanes />
             </div>
           )}
@@ -152,6 +161,7 @@ export function StudioScreen() {
         {/* *:shrink-0: in short windows the panels scroll instead of being squeezed to nothing */}
         <aside className="flex w-72 shrink-0 flex-col gap-4 overflow-y-auto border-l border-border py-3 *:shrink-0">
           {status === "ready" && <StemsPanel />}
+          {status === "ready" && <TempoPanel />}
           <MarkersPanel />
           <div>
             <h3 className="px-2 pb-2 text-xs font-semibold tracking-wider text-text-muted uppercase">Arquivo</h3>

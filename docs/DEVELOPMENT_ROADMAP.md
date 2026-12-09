@@ -43,7 +43,7 @@ Observações:
 Limitações conhecidas da Fase 02:
 - Escolher um arquivo clicando no diálogo nativo e soltar um arquivo arrastado do Explorer não são exercitados pela automação (ela usa o mesmo caminho de código, `useImportStore.start`, pelo gancho `window.__mlabDev`). **Conferidos manualmente pelo usuário em 2026-12-07: funcionam.**
 - A música é decodificada inteira na memória (~106 MB para 5 min estéreo). Arquivos muito longos (horas) consumiriam vários GB; avaliar decodificação sob demanda na F04.
-- Velocidade e tom: **não implementados** (botão desabilitado com "F05").
+- Velocidade e tom: **não implementados** naquela fase (botão desabilitado com "F05"; feitos na F05).
 - Uma música por projeto; reimportar no mesmo projeto responde 409.
 - FFmpeg de desenvolvimento é GPL (só DEV); o build LGPL entra na F07.
 
@@ -149,9 +149,42 @@ Limitações:
 - Só a voz é refinada. Bateria, baixo e outros continuam com a qualidade do HT Demucs.
 - Licença dos pesos: só a etiqueta MIT do Hugging Face; o repositório de código da autora não declara licença (VERIFICAR antes da F07).
 
-## Fase 05 — Ferramentas musicais ⬜
-Time-stretch e pitch-shift em tempo real (Signalsmith Stretch, após validar licença), BPM e batidas com correção manual, metrônomo no relógio de áudio, count-in.
-- Requisito herdado da F04: **decodificação sob demanda** junto com o `AudioWorklet` do time-stretch. Hoje o PCM ocupa 23 MB por minuto por camada; o pior caso permitido (30 min, original + 6 stems) é ≈ 4,8 GB.
+## Fase 05 — Ferramentas musicais ✅ (2026-12-07)
+Time-stretch e pitch-shift em tempo real, BPM e batidas com correção manual, metrônomo no relógio de áudio, count-in (ADR-018).
+- [x] Decisões do usuário: Signalsmith Stretch 1.3.2 (MIT) com só `'wasm-unsafe-eval'` a mais na CSP e o worklet servido como arquivo do app; Beat This! `final0` (MIT); decodificação sob demanda numa **etapa separada**; commit antes de começar (93d9092).
+- [x] Motor: modelo `beat_this_final0` no manifesto (`kind = "beats"`), job `beats` na fila de GPU com cache por hash do original, tabela `analyses`, rotas de leitura, análise, edição validada e restauração (API_CONTRACTS). Pytest: tudo passa, inclusive o teste com pesos reais do Beat This! (2 testes de pesos de separação pulados por falta dos arquivos).
+- [x] UI:
+  - velocidade 0,50–1,50× e tom ±12 st na barra de transporte;
+  - caminho direto em 1×/0 st e um nó Signalsmith com até 7 camadas no resto, troca agendada com crossfade;
+  - painel "Tempo" (detectar, BPM, compasso, ½×, 2×, ±10 ms, 1º tempo, tap, restaurar, metrônomo com volume, count-in de 0/1/2 compassos);
+  - faixa de batidas numerada sob a forma de onda; linhas de compasso nas faixas de stems;
+  - Play e Espaço passam pelo count-in.
+- [x] Corrigido no caminho:
+  - **bug do Signalsmith 1.3.2**: com mais de um buffer na fila, o worklet lança `RangeError` e morre. Corrigido por um plugin do Vite que aplica 2 linhas ao servir o worklet e falha a build se o trecho mudar;
+  - o nó precisa de 1 entrada (com 0, o worklet lança erro parado);
+  - **crash do Studio** (pré-existente): o `zoom` do WaveSurfer rodava antes de ele receber os picos ("No audio loaded") e a tela ficava em branco. Agora espera o evento `decode`.
+- [x] Vitest: 97 testes. Typecheck limpo. Cargo: 11 testes.
+- [x] Critério de aceitação — "ferramentas produzem resultado real junto com a reprodução" — no app real: **22/22** (`phase05_acceptance.py --project` com "Laços"):
+  - música sintética: 120,0 BPM; batidas a 9,9 ms em média (máx. 20 ms) da grade verdadeira;
+  - tom pela FFT do master: +3 st = 524,60 Hz (esperado 523,25; +4,5 cents); 0,75×/+3 st = +5,6 cents; 1,25×/−2 st = +4,1 cents; 0,75×/0 st = 440,44 Hz. Velocidade medida exata (0,7500, 1,2500): velocidade e tom independentes;
+  - troca direto → stretch → direto: medianas do atraso dos ataques na captura de 42,7 / 44,9 / 44,0 ms (2ª rodada: 42,0 / 44,0 / 42,7), ou seja, até 2,2 ms de diferença entre os caminhos; batida a batida a captura varia de 41 a 49 ms;
+  - count-in de 4 cliques a cada 0,500 s, acento no 1, primeiro tempo 0,500 s depois do último clique; cliques exatamente onde o transporte toca cada batida, também depois de mudar para 0,75×; pausa cancela os cliques pendentes;
+  - count-in ouvido no áudio do master: em 1× o primeiro bumbo vem 0,5000 s depois do último clique; em 0,75×/+2 st (stretch), 0,6720 s (esperado 0,6667, +5,3 ms);
+  - "Laços": 137,95 BPM, 98,6 % das 424 batidas num ataque da bateria separada.
+- [x] CSP de produção: build com o front embutido (`tauri build --debug --no-bundle`). Pela UI, a 0,75× e +1 st, o worklet roda sem `processorerror` e produz som. O painel Tempo e a faixa de batidas aparecem.
+- [x] Regressão: Fase 02 com 21/21, Fase 03 com 23/23, Fase 04 com 43/43.
+- [ ] Audição pelo usuário: velocidade e tom, metrônomo e count-in.
+
+Limitações conhecidas da Fase 05:
+- O tom do Signalsmith fica ~+4 a +6 cents acima do pedido nas medições (abaixo de 10 cents).
+- O modelo de batidas pode escolher o dobro ou a metade do andamento ("Laços" talvez seja contada a 69 BPM) e erra o compasso quando o bumbo marca 1 e 3 (a música sintética 4/4 veio como 2 tempos). Corrige-se com ½×, 2× e o seletor de compasso.
+- Batidas com resolução de 20 ms: num ritmo perfeitamente regular, o metrônomo segue a grade detectada e pode alternar ±20 ms entre batidas.
+- O nó de stretch, uma vez criado, fica ativo até fechar o app (~3 % de um núcleo parado).
+- Sem exportação com tempo ou tom (offline, F05+).
+- A memória do PCM continua como na F04 (≈ 23 MB por minuto por camada) até a etapa de decodificação sob demanda.
+
+## Etapa — Decodificação sob demanda ⬜ (separada da F05 por decisão do usuário)
+Requisito herdado da F04: hoje o PCM ocupa 23 MB por minuto por camada; o pior caso permitido (30 min, original + 6 stems) é ≈ 4,8 GB. O stretch já lê em blocos de 10 s (`StretchWindow`); falta o caminho direto e a origem dos blocos no disco.
 
 ## Fase 06 — Inteligência musical ⬜
 Acordes com timestamps e confiança, tonalidade, transposição de cifras, navegação, exportação de cifras, estrutura.

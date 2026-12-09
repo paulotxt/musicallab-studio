@@ -10,7 +10,7 @@ const TERMINAL: ReadonlySet<Job["status"]> = new Set(["completed", "failed", "ca
 const POLL_MS = 300;
 const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
-async function pollJob(job: Job, onUpdate: (job: Job) => void): Promise<Job> {
+export async function pollJob(job: Job, onUpdate: (job: Job) => void): Promise<Job> {
   let current = job;
   while (!TERMINAL.has(current.status)) {
     await sleep(POLL_MS);

@@ -6,12 +6,70 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AudioEngine } from "./AudioEngine";
 import { EngineMediaAdapter } from "./EngineMediaAdapter";
+import type { StretchNode } from "./stretch";
 
 class FakeParam {
   value = 1;
-  setTargetAtTime(v: number) {
+  /** Automation calls after the last cancel, for assertions. */
+  events: [string, number, number][] = [];
+  setTargetAtTime(v: number, t = 0) {
     this.value = v;
+    this.events.push(["target", v, t]);
   }
+  cancelScheduledValues() {
+    this.events = [];
+  }
+  setValueAtTime(v: number, t: number) {
+    this.events.push(["set", v, t]);
+  }
+  linearRampToValueAtTime(v: number, t: number) {
+    this.events.push(["ramp", v, t]);
+  }
+  setValueCurveAtTime(curve: Float32Array, t: number) {
+    this.events.push(["curve", curve.at(-1)!, t]);
+  }
+}
+
+/** Records what the engine asks of the Signalsmith node. */
+class FakeStretch {
+  static last: FakeStretch;
+  channelInterpretation = "discrete";
+  schedules: Record<string, unknown>[] = [];
+  added: { channels: number; frames: number }[] = [];
+  drops: (number | undefined)[] = [];
+  onTime: (() => void) | null = null;
+  constructor(public channels: number) {
+    FakeStretch.last = this;
+  }
+  connect() {}
+  disconnect() {}
+  schedule(change: Record<string, unknown>) {
+    this.schedules.push(change);
+    return Promise.resolve();
+  }
+  addBuffers(buffers: Float32Array[]) {
+    this.added.push({ channels: buffers.length, frames: buffers[0]!.length });
+    return Promise.resolve(0);
+  }
+  dropBuffers(to?: number) {
+    this.drops.push(to);
+    return Promise.resolve({ start: 0, end: 0 });
+  }
+  latency() {
+    return Promise.resolve(0.12);
+  }
+  setUpdateInterval(_s: number, cb: () => void) {
+    this.onTime = cb;
+    return Promise.resolve();
+  }
+}
+
+const RATE = 1000; // fake sample rate: small buffers
+
+function fakeBuffer(duration = 100) {
+  const length = duration * RATE;
+  const data = new Float32Array(length).map((_, i) => i / RATE); // sample value = its song time
+  return { duration, sampleRate: RATE, length, numberOfChannels: 1, getChannelData: () => data };
 }
 
 class FakeSource {
@@ -22,13 +80,15 @@ class FakeSource {
   onended: (() => void) | null = null;
   started: { when: number; offset: number } | null = null;
   stopped = false;
+  stopAt: number | null = null;
   connect() {}
   disconnect() {}
   start(when: number, offset: number) {
     this.started = { when, offset };
   }
-  stop() {
-    this.stopped = true;
+  stop(when?: number) {
+    if (when === undefined) this.stopped = true;
+    else this.stopAt = when;
   }
 }
 
@@ -59,7 +119,11 @@ class FakeContext {
     this.panners.push(p);
     return p;
   }
+  sampleRate = RATE;
   createChannelSplitter() {
+    return { connect() {}, disconnect() {} };
+  }
+  createChannelMerger() {
     return { connect() {}, disconnect() {} };
   }
   createAnalyser() {
@@ -75,7 +139,7 @@ class FakeContext {
     return this.gains[0]!;
   }
   createGain() {
-    const g = { gain: new FakeParam(), connect() {}, disconnect() {} };
+    const g = { gain: new FakeParam(), connect() {}, disconnect() {}, channelCount: 2, channelCountMode: "max", channelInterpretation: "speakers" };
     this.gains.push(g);
     return g;
   }
@@ -85,7 +149,7 @@ class FakeContext {
     return s;
   }
   decodeAudioData() {
-    return Promise.resolve({ duration: 100, sampleRate: 44100 });
+    return Promise.resolve(fakeBuffer());
   }
   resume() {
     this.state = "running";
@@ -105,7 +169,7 @@ beforeEach(async () => {
   vi.stubGlobal("AudioContext", FakeContext);
   vi.stubGlobal("requestAnimationFrame", () => 1);
   vi.stubGlobal("cancelAnimationFrame", () => {});
-  engine = new AudioEngine();
+  engine = new AudioEngine((_ctx, channels) => Promise.resolve(new FakeStretch(channels) as unknown as StretchNode));
   await engine.load(new ArrayBuffer(8));
 });
 
@@ -291,5 +355,152 @@ describe("EngineMediaAdapter", () => {
     engine.unloadStems();
     expect(engine.layerNames).toEqual(["original"]);
     expect(ctx().sources.at(-1)?.started).toEqual({ when: 4, offset: 3 });
+  });
+});
+
+describe("AudioEngine speed and pitch (Phase 05)", () => {
+  const node = () => FakeStretch.last;
+  const lastSchedule = () => node().schedules.at(-1)!;
+
+  it("stays on the bit-exact source path at 1x / 0 st", async () => {
+    await engine.setTempo(1, 0);
+    await engine.play();
+    expect(engine.stretchInfo.path).toBe("direct");
+    expect(FakeStretch.last).toBeUndefined();
+  });
+
+  it("plays through one stretch node, scheduled latency ahead, and advances at the speed", async () => {
+    await engine.loadStems([{ name: "vocals", encoded: new ArrayBuffer(8) }]);
+    await engine.setTempo(0.75, 3);
+    expect(node().channels).toBe(14);
+    ctx().currentTime = 10;
+    engine.seek(40);
+    const sourcesBefore = ctx().sources.length;
+    await engine.play();
+    expect(ctx().sources.length).toBe(sourcesBefore); // no buffer sources on this path
+    expect(engine.stretchInfo.path).toBe("stretch");
+    const when = 10 + 0.12 + 0.03;
+    const base = 40 - 0.25;
+    expect(lastSchedule()).toMatchObject({ active: true, rate: 0.75, semitones: 3, loopStart: 0, loopEnd: 0 });
+    expect(lastSchedule()["output"]).toBeCloseTo(when);
+    expect(lastSchedule()["input"]).toBeCloseTo(40 - base);
+    // Window: 2 layers × 2 channels, from 0.25 s before the start, 12 s × rate ahead.
+    expect(node().added.every((a) => a.channels === 4)).toBe(true);
+    // Whole 10 s buffers until 40 + 12 × 0.75 = 49 s is covered.
+    expect(node().added.map((a) => a.frames)).toEqual([10 * RATE]);
+    expect(engine.stretchInfo.held?.start).toBeCloseTo(base);
+    expect(engine.stretchInfo.held?.end).toBeGreaterThanOrEqual(49);
+    expect(engine.position).toBe(40); // frozen until the scheduled start
+    ctx().currentTime = when + 4;
+    expect(engine.position).toBeCloseTo(43);
+  });
+
+  it("changing speed while stretched re-anchors without a jump", async () => {
+    await engine.setTempo(0.5, 0);
+    await engine.play();
+    const start = engine.transport.anchorClock;
+    ctx().currentTime = start + 2; // position 1.0
+    await engine.setTempo(1.5, -2);
+    const when = start + 2 + 0.15;
+    const s = lastSchedule();
+    expect(s["output"]).toBeCloseTo(when);
+    expect(s).toMatchObject({ rate: 1.5, semitones: -2, active: true });
+    expect(engine.position).toBeCloseTo(1.0); // still at 0.5x until `when`
+    ctx().currentTime = when;
+    expect(engine.position).toBeCloseTo(1.075);
+    ctx().currentTime = when + 2;
+    expect(engine.position).toBeCloseTo(4.075);
+  });
+
+  it("a second change before the first takes effect replaces it at the same time", async () => {
+    await engine.setTempo(0.5, 0);
+    await engine.play();
+    const start = engine.transport.anchorClock;
+    ctx().currentTime = start + 1;
+    await engine.setTempo(0.8, 0);
+    const first = lastSchedule()["output"] as number;
+    ctx().currentTime = start + 1.05; // before `first`
+    await engine.setTempo(0.9, 0);
+    expect(lastSchedule()["output"]).toBeCloseTo(first);
+    expect(engine.transport.leadRate).toBe(0.5);
+  });
+
+  it("switches direct → stretch → direct with a scheduled crossfade and continuous position", async () => {
+    ctx().currentTime = 5;
+    await engine.play();
+    const source = active();
+    ctx().currentTime = 8; // position 3
+    await engine.setTempo(1.25, 0);
+    const when = 8.15;
+    expect(engine.stretchInfo.path).toBe("stretch");
+    expect(lastSchedule()["output"]).toBeCloseTo(when);
+    expect(lastSchedule()["input"]).toBeCloseTo(3.15 - (3.15 - 0.25));
+    expect(source.stopAt).toBeCloseTo(when + 0.02); // fades, then stops
+    expect(source.stopped).toBe(false);
+    expect(engine.position).toBeCloseTo(3); // still 1x until `when`
+    ctx().currentTime = 8.1;
+    expect(engine.position).toBeCloseTo(3.1);
+    ctx().currentTime = when + 1;
+    expect(engine.position).toBeCloseTo(4.4);
+
+    await engine.setTempo(1, 0);
+    const back = when + 1 + 0.15;
+    expect(engine.stretchInfo.path).toBe("direct");
+    expect(active().started?.when).toBeCloseTo(back);
+    expect(active().started?.offset).toBeCloseTo(4.4 + 0.15 * 1.25);
+    expect(lastSchedule()).toMatchObject({ active: false });
+    expect(lastSchedule()["output"]).toBeCloseTo(back + 0.03);
+  });
+
+  it("loops through the node's loop points and holds the whole region", async () => {
+    await engine.setTempo(0.75, 0);
+    engine.setLoop({ start: 10, end: 50 });
+    await engine.play();
+    const s = lastSchedule();
+    const base = 10 - 0.25;
+    expect(s["loopStart"]).toBeCloseTo(10 - base);
+    expect(s["loopEnd"]).toBeCloseTo(50 - base);
+    expect(engine.stretchInfo.held?.end).toBeGreaterThanOrEqual(50);
+  });
+
+  it("refills ahead and releases audio behind from the worklet's time callback", async () => {
+    await engine.setTempo(1.5, 0);
+    await engine.play();
+    const start = engine.transport.anchorClock;
+    ctx().currentTime = start + 20; // position 30
+    node().onTime?.();
+    expect(engine.stretchInfo.held?.end).toBeGreaterThanOrEqual(30 + 30 * 1.5);
+    expect(node().drops.at(-1)).toBeGreaterThan(0); // dropped buffers before 25 s
+    ctx().currentTime = start + 100; // past the end
+    node().onTime?.();
+    expect(engine.playing).toBe(false);
+    expect(engine.position).toBe(100);
+  });
+
+  it("pausing silences the node and keeps the position", async () => {
+    await engine.setTempo(0.5, 0);
+    await engine.play();
+    ctx().currentTime = engine.transport.anchorClock + 4;
+    engine.pause();
+    expect(lastSchedule()).toMatchObject({ active: false });
+    expect(engine.position).toBeCloseTo(2);
+    expect(engine.stretchInfo.path).toBeNull();
+  });
+
+  it("clamps speed and pitch, and a new song starts at 1x", async () => {
+    await engine.setTempo(9, -40);
+    expect([engine.rate, engine.semitones]).toEqual([1.5, -12]);
+    await engine.load(new ArrayBuffer(8));
+    expect([engine.rate, engine.semitones]).toEqual([1, 0]);
+  });
+
+  it("returns to 1x and reports why when the stretch node cannot load", async () => {
+    const broken = new AudioEngine(() => Promise.reject(new Error("CSP: wasm bloqueado")));
+    await broken.load(new ArrayBuffer(8));
+    await expect(broken.setTempo(0.8, 0)).rejects.toThrow("wasm");
+    expect([broken.rate, broken.semitones]).toEqual([1, 0]);
+    expect(broken.stretchError).toContain("wasm");
+    await broken.play();
+    expect(broken.stretchInfo.path).toBe("direct");
   });
 });

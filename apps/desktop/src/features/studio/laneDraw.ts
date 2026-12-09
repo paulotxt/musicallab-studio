@@ -47,6 +47,8 @@ export interface LaneScene {
   selection: LoopRegion | null;
   loopOn: boolean;
   markers: number[];
+  /** Bar starts (beat grid), drawn as faint lines; empty without a grid. */
+  downbeats: number[];
 }
 
 export function drawLane(g: CanvasRenderingContext2D, width: number, height: number, ratio: number, s: LaneScene): void {
@@ -76,6 +78,13 @@ export function drawLane(g: CanvasRenderingContext2D, width: number, height: num
     g.fillRect(px, top, 1, Math.max(1, bottom - top));
   }
   g.globalAlpha = 1;
+
+  g.fillStyle = "rgba(124, 108, 242, 0.25)";
+  for (const time of s.downbeats) {
+    const x = xAtTime(s.view, time) * ratio;
+    if (x > width) break;
+    if (x >= 0) g.fillRect(Math.round(x), 0, ratio, height);
+  }
 
   g.fillStyle = "rgba(233, 162, 59, 0.9)";
   for (const time of s.markers) {

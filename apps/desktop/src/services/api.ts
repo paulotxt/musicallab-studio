@@ -1,6 +1,9 @@
 import type {
   AiModel,
+  AnalyzeBeatsResult,
   AudioFormat,
+  Beats,
+  BeatsEdit,
   HardwareReport,
   Health,
   ImportResult,
@@ -64,6 +67,13 @@ export const api = {
     call<Track>("PATCH", `/tracks/${encodeURIComponent(trackId)}/mix`, patch),
   resetMix: (separationId: string) =>
     call<Separation>("POST", `/separations/${encodeURIComponent(separationId)}/mix/reset`),
+
+  getBeats: (projectId: string) => call<Beats | null>("GET", `/projects/${encodeURIComponent(projectId)}/beats`),
+  analyzeBeats: (projectId: string, modelId: string) =>
+    call<AnalyzeBeatsResult>("POST", `/projects/${encodeURIComponent(projectId)}/beats`, { model_id: modelId }),
+  editBeats: (analysisId: string, edit: BeatsEdit) =>
+    call<Beats>("PUT", `/analyses/${encodeURIComponent(analysisId)}/beats`, edit),
+  resetBeats: (analysisId: string) => call<Beats>("POST", `/analyses/${encodeURIComponent(analysisId)}/beats/reset`),
 
   listJobs: () => call<Job[]>("GET", "/jobs"),
   getJob: (id: string) => call<Job>("GET", `/jobs/${encodeURIComponent(id)}`),

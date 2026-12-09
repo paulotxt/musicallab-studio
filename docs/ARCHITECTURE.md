@@ -126,6 +126,45 @@ Descartados:
 - MDX23C: os pesos não declaram licença.
 - `htdemucs_ft` como fonte da voz: licença clara, mas ganho pequeno.
 
+### ADR-018 — Velocidade e tom em tempo real: dois caminhos, Signalsmith só quando preciso
+Escolha do usuário: **Signalsmith Stretch 1.3.2** (npm, MIT), em `AudioWorklet`. A CSP ganhou só `'wasm-unsafe-eval'` em `script-src`. O worklet é servido como arquivo do próprio app (`/signalsmith-stretch.worklet.js`), sem `blob:` nem `data:`.
+
+Dois caminhos no `AudioEngine`:
+- **Direto** (1,00× e 0 st): as `AudioBufferSourceNode` de sempre. Saída idêntica à da F04, bit a bit.
+- **Stretch** (qualquer outro valor): um único nó Signalsmith com 14 canais (até 7 camadas estéreo). Rota: nó → ganho do caminho → splitter(14) → um `ChannelMerger(2)` por camada → `layer.gain`. Mixer, medidores e pan continuam iguais.
+- Cada camada tem um `GainNode` "direto" que escolhe o caminho. A troca é agendada `latência + 30 ms` à frente, com crossfade de potência constante de 20 ms. A âncora do transporte muda no mesmo instante de relógio.
+
+Alimentação do nó (`StretchWindow`):
+- Blocos de 10 s, `addBuffers` com transferência.
+- Base = posição − 0,25 s; primeira carga de 12 s × velocidade.
+- O reabastecimento vem do callback de tempo do próprio worklet (`setUpdateInterval(0.25)`), não do `requestAnimationFrame`: até 30 s × velocidade à frente, descarta o que ficou mais de 5 s para trás.
+- Em loop, a região inteira fica no nó.
+
+Fatos da biblioteca que moldaram o código (medidos):
+- `schedule` com `output` compensa a latência (0,12 s). Erro medido: 0–3 ms, sem atraso constante.
+- Cada `schedule` apaga as mudanças pendentes a partir de `currentTime`. Só cabe uma mudança futura: o motor sempre passa `input` explícito, e uma mudança nova substitui a pendente no mesmo `anchorClock`.
+- O nó não pode ser liberado (`process()` sempre devolve `true`). Parado, ele custa ~3 % de um núcleo. Por isso há um nó por `AudioContext`, criado só na primeira mudança de velocidade ou tom.
+- Ele precisa de `numberOfInputs: 1`: com 0 entradas, o `process()` lança erro enquanto está inativo.
+- **Bug da 1.3.2:** com mais de um buffer na fila, o `process()` publicado lança `RangeError` e o nó morre. Um plugin do Vite (`signalsmithWorklet.ts`) corrige duas linhas do laço de leitura ao servir e ao gerar o worklet. A build falha se o trecho não for encontrado exatamente uma vez, então uma versão nova do pacote não passa sem revisão.
+- `onprocessorerror` volta ao caminho direto na posição atual, zera velocidade e tom e mostra o erro no controle.
+
+Metrônomo e count-in (`src/audio/metronome.ts`):
+- Cliques são `AudioBufferSourceNode` em instantes exatos do relógio de áudio, calculados da âncora do transporte. Eles seguem velocidade, loop e seek.
+- Um `setInterval` de 100 ms só acorda o agendador. Ele planeja 1,5 s à frente, mais que o atraso de 1 s dos timers numa janela oculta.
+- Os eventos `anchor`, `pause`, `ended` e `load` do motor cancelam os cliques ainda não ouvidos e replanejam.
+- Os cliques vão para o master, sem passar pelo nó de stretch: o tom do clique não muda.
+- Count-in: intervalo mediano local das batidas ÷ velocidade. A reprodução é agendada (`play({ at })`) para o primeiro tempo da música cair uma batida depois do último clique.
+
+Batidas: Beat This! `final0` (CPJKU, MIT), na fila de GPU, com cache por hash do original. O resultado fica em `analyses` (`analysis_type = "beats"`). Correções na UI (½×, 2×, ±10 ms, "1º tempo aqui", compasso, tap) mandam a grade inteira. O motor valida (`grid.validate`) e recalcula o BPM. "Restaurar" volta ao detectado.
+
+Descartados:
+- Rubber Band: GPL ou licença comercial.
+- SoundTouch em WASM: qualidade inferior no tom.
+- Um nó de stretch por camada: 7 nós parados custariam ~20 % de um núcleo para sempre.
+- Agendar cliques por `requestAnimationFrame`: para quando a janela fica oculta.
+
+Fora desta fase, por decisão do usuário: a **decodificação sob demanda** (hoje o PCM inteiro fica na memória) é uma etapa separada.
+
 ## Estrutura de diretórios
 
 ```

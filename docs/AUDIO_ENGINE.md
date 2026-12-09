@@ -1,6 +1,6 @@
 # Audio Engine
 
-Estado: **Fases 02, 03 e 04 implementadas** (reprodução de uma música, seek, loop de trecho, volume/mute, waveform, timeline com zoom, marcadores; F03: stems como camadas sincronizadas, escuta Original / Stems; F04: mixer com volume, pan, mudo e solo por canal, master, reset, medidores L/R e indicador de clipping). Velocidade/tom, metrônomo e count-in (F05) ainda **não implementados**.
+Estado: **Fases 02, 03 e 04 implementadas** (reprodução de uma música, seek, loop de trecho, volume/mute, waveform, timeline com zoom, marcadores; F03: stems como camadas sincronizadas, escuta Original / Stems; F04: mixer com volume, pan, mudo e solo por canal, master, reset, medidores L/R e indicador de clipping). F05: velocidade e tom em tempo real, batidas com correção, metrônomo e count-in. A decodificação sob demanda ainda **não está implementada** (etapa separada).
 
 ## Divisão de responsabilidades
 
@@ -73,6 +73,21 @@ Com uma separação carregada, cada stem aparece como uma faixa própria, logo a
 - **Cabeçalho** com M, S e volume: usa o mesmo estado do mixer (mesmas ações e o mesmo salvamento), com rótulos próprios ("Mudo da faixa X", "Solo da faixa X", "Volume da faixa X").
 - As faixas só desenham. O áudio continua no `AudioEngine`, e nada nas faixas reinicia fontes.
 
+## Velocidade, tom e metrônomo (Fase 05, ADR-018)
+
+- **Controles** na barra de transporte: velocidade de 0,50× a 1,50× (passo 0,05) e tom de −12 a +12 st (passo 1), independentes. O botão de reset volta a 1,00× e 0 st. Abrir outra música também volta.
+- **Caminho direto** em 1,00× e 0 st: as fontes de sempre, idênticas à F04. **Caminho stretch** em qualquer outro valor: um nó Signalsmith Stretch (`src/audio/stretch.ts`) com todas as camadas (até 7 estéreo). Ele sai antes de `layer.gain`, então mixer, pan e medidores valem nos dois caminhos.
+- **Transporte**: `TransportState` ganhou `rate` (segundos da música por segundo de relógio) e `leadRate` (a velocidade antes de uma mudança agendada à frente; 0 = ainda não começou). A posição continua derivada do relógio: `âncora + (relógio − relógioDaÂncora) × rate`.
+- **Troca de caminho** agendada `latência + 30 ms` à frente, crossfade de 20 ms. Medido pelo áudio na música sintética: a mediana do atraso dos ataques da bateria difere no máximo 2,2 ms entre os caminhos (duas rodadas). Batida a batida, a captura varia de 41 a 49 ms, inclusive no caminho direto.
+- **Falha do worklet**: volta ao caminho direto na posição atual e mostra o erro no controle (título).
+- **Batidas** (`stores/beatsStore.ts`, painel "Tempo" no Studio):
+  - "Detectar batidas" baixa o modelo Beat This! na primeira vez e analisa a música na GPU (~2 s para 4 min).
+  - O painel mostra BPM, tempos por compasso e número de batidas, e "Grade corrigida" quando há edição.
+  - Correções: ½×, 2×, −10 ms / +10 ms, "1º tempo aqui" (a batida mais próxima da posição vira tempo 1), compasso de 2 a 12 tempos e tap tempo (4 toques ou mais durante a reprodução; "Usar" troca a grade por uma fixa). "Restaurar" volta ao detectado.
+- **Faixa de batidas** abaixo da forma de onda (`features/tempo/BeatStrip.tsx`): uma marca por batida e marcas numeradas nos compassos, na mesma janela de tempo. O clique vai à batida mais próxima (até 8 px). As faixas de stems mostram linhas fracas nos inícios de compasso.
+- **Metrônomo**: clique agudo no tempo 1, grave nos outros, volume próprio. Os cliques são agendados no relógio de áudio, 1,5 s à frente. Eles seguem velocidade, loop e seek e vão direto ao master: o tom do clique não muda.
+- **Count-in**: sem contagem, 1 ou 2 compassos. Vale para o Play e para o Espaço. O primeiro tempo da música cai uma batida depois do último clique, na velocidade atual.
+
 ## Formatos e cópia de reprodução
 
 Entrada: MP3, WAV, FLAC, M4A, AAC, OGG, validados contra os demuxers/decoders efetivamente presentes no FFmpeg (`GET /system/audio-formats`). Codecs que o Chromium/WebView2 decodifica direto (mp3, aac, flac, vorbis, opus, PCM 8/16/24 bits e float32) tocam a partir da cópia do original. Os demais (ex.: ALAC dentro de M4A, PCM 32 bits inteiro) recebem uma cópia FLAC sem perdas em `playback/playback.flac`, gerada na importação. Saída (F05+): WAV, FLAC, MP3.
@@ -85,4 +100,6 @@ Avaliação da F04 (2026-12-07), medida no app real:
 - "Laços" (4:09), original e 4 stems: 457 MB de PCM decodificado. No processo do WebView2, a memória privada subiu de 706 para 777 MB nessa medição e de 256 para 941 MB na primeira. O valor de processo varia com o que o coletor de lixo já liberou; o PCM é o número exato.
 - Pior caso permitido hoje (30 min, limite da separação; original e 6 stems = 7 camadas): 30 × 23 × 7 ≈ **4,8 GB**. Com 4 stems: ≈ 3,5 GB.
 
-Decisão: a decodificação sob demanda **fica para a F05**, com estes números como requisito. Na F05 o `AudioBufferSourceNode` dá lugar a um processador de time-stretch em `AudioWorklet`, que já precisa ler o áudio em blocos. Fazer o streaming agora e refazê-lo na F05 seria trabalho dobrado. Até lá, músicas longas com 6 stems exigem muita RAM (a máquina de desenvolvimento tem 32 GB).
+Decisão (F04): a decodificação sob demanda **fica para a F05**, com estes números como requisito. Na F05 o `AudioBufferSourceNode` dá lugar a um processador de time-stretch em `AudioWorklet`, que já precisa ler o áudio em blocos. Fazer o streaming agora e refazê-lo na F05 seria trabalho dobrado. Até lá, músicas longas com 6 stems exigem muita RAM (a máquina de desenvolvimento tem 32 GB).
+
+Atualização da F05: por decisão do usuário, a decodificação sob demanda virou uma **etapa separada**, depois da F05. O stretch lê o PCM já decodificado em blocos de 10 s (StretchWindow), então a troca por blocos vindos do disco fica restrita a esse ponto. Os números acima continuam valendo.

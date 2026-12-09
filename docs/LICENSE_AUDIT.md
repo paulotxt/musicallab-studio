@@ -21,7 +21,8 @@ Esta auditoria é técnica, não jurídica. Antes da Fase 07 ela deve ser revisa
 | tauri-plugin-dialog 2.9 / @tauri-apps/plugin-dialog | MIT / Apache-2.0 | OK |
 | rfd 0.18 (diálogo nativo, dependência do plugin) | MIT | OK |
 | tauri-plugin-fs 2.8 (dependência transitiva do plugin de diálogo; **não** registrado nem com permissões) | MIT / Apache-2.0 | OK |
-| Signalsmith Stretch | MIT | OK — VERIFICAR versão WASM antes de integrar (F05) |
+| signalsmith-stretch 1.3.2 (npm; C++ + WASM empacotados) | MIT | OK — versão fixada; o worklet é servido com uma correção de 2 linhas aplicada na build (ADR-018), permitida pela MIT |
+| @types/node 26.6.11 (só tipos, dev) | MIT | OK — não entra no app |
 
 ## Motor Python
 
@@ -66,11 +67,12 @@ Esta auditoria é técnica, não jurídica. Antes da Fase 07 ela deve ser revisa
 | madmom (modelos de beat/acordes) | CC BY-NC-SA 4.0 | **BLOQUEADA** | Uso não comercial |
 | Essentia | AGPL-3.0 | **BLOQUEADA** | |
 | Chordino / NNLS Chroma | GPL | **BLOQUEADA** | |
-| beat_this (CPJKU) | VERIFICAR | VERIFICAR | Candidato para beat tracking (F05) |
+| beat_this 1.1.0 (CPJKU, código) | MIT | OK | Só `beat_this.model` e o pré-processamento; `beat_this.inference` não é importado (o FFmpeg reamostra, sem soxr) |
+| Pesos Beat This! `final0` | MIT (declarada no repositório CPJKU/beat_this para código e pesos) | OK, com ressalva | Baixados pelo usuário do servidor da JKU, SHA-256 fixado, não redistribuídos. Parte das músicas de treino tem copyright: rever antes da F07 |
 
 ## Decisões pendentes (registradas, não tomadas)
 
 1. **FFmpeg de distribuição:** produzir ou obter um build LGPL para Windows x64 (F07).
-2. **Time-stretch de exportação:** Signalsmith Stretch (MIT) versus licença comercial do Rubber Band.
+2. **Time-stretch de exportação:** Signalsmith Stretch (MIT, já usado em tempo real na F05) versus licença comercial do Rubber Band.
 3. **Acordes:** implementação própria (chroma + HMM/Viterbi sobre librosa) versus modelo treinado com licença comercial.
 4. **Pesos de separação:** publicar só modelos com licença verificada; manter manifesto com URL, hash SHA-256 e licença de cada peso.

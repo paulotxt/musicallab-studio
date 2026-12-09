@@ -100,6 +100,8 @@ export interface AiModel {
   version: string;
   license: string;
   recommended: boolean;
+  /** Which screen uses it (Phase 05): stem separation or beat/tempo detection. */
+  kind: "separation" | "beats";
   sources: string[];
   size_bytes: number;
   installed: boolean;
@@ -129,6 +131,40 @@ export interface Separation {
 export interface SeparateResult {
   job: Job | null;
   separation: Separation | null;
+}
+
+/** Beat grid of a project's song (Phase 05, ADR-018). Times in seconds of the original. */
+export interface Beats {
+  id: string;
+  project_id: string;
+  track_id: string | null;
+  model_id: string;
+  /** "cuda" | "cpu" | "cache" (copied from an identical analysis in another project). */
+  device: string;
+  processing_s: number;
+  bpm: number | null;
+  beats_per_bar: number;
+  beats: number[];
+  /** Each one is also in `beats`. */
+  downbeats: number[];
+  /** What the model detected (kept for "restore"). */
+  detected_bpm: number | null;
+  detected_beat_count: number;
+  edited: boolean;
+  created_at: IsoDateTime;
+}
+
+/** Either a job was started, or the song was already analysed (no job). */
+export interface AnalyzeBeatsResult {
+  job: Job | null;
+  beats: Beats | null;
+}
+
+/** The whole corrected grid; the engine validates it and recomputes the tempo. */
+export interface BeatsEdit {
+  beats: number[];
+  downbeats: number[];
+  beats_per_bar?: number;
 }
 
 export type JobStatus = "pending" | "preparing" | "processing" | "completed" | "failed" | "cancelled";

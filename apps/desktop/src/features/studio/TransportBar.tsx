@@ -1,6 +1,5 @@
 import {
   Flag,
-  Gauge,
   Pause,
   Play,
   Repeat,
@@ -16,7 +15,9 @@ import {
 import { audioEngine } from "../../audio/engineInstance";
 import { formatClock } from "../../audio/transport";
 import { Button } from "../../components/common/Button";
+import { useBeatsStore } from "../../stores/beatsStore";
 import { MAX_ZOOM_LEVEL, useStudioStore } from "../../stores/studioStore";
+import { TempoControls } from "./TempoControls";
 import { useEnginePlaying, useEnginePosition, useEngineValue } from "./useEngine";
 
 export const SKIP_SECONDS = 5;
@@ -55,7 +56,7 @@ export function TransportBar({ disabled }: { disabled: boolean }) {
         aria-label={playing ? "Pausar" : "Reproduzir"}
         disabled={disabled}
         icon={playing ? <Pause size={15} /> : <Play size={15} />}
-        onClick={() => void audioEngine.toggle()}
+        onClick={() => void useBeatsStore.getState().togglePlay()}
       />
       <Button compact variant="ghost" title={`Avançar ${SKIP_SECONDS} s (→)`} aria-label="Avançar" disabled={disabled}
         icon={<SkipForward size={14} />} onClick={() => audioEngine.skip(SKIP_SECONDS)} />
@@ -78,9 +79,8 @@ export function TransportBar({ disabled }: { disabled: boolean }) {
         icon={<Flag size={14} />} onClick={() => void addMarker(audioEngine.position)}>
         Marcador
       </Button>
-      <Button compact variant="ghost" disabled title="Velocidade e tom chegam na Fase 05" icon={<Gauge size={14} />}>
-        1,00× · F05
-      </Button>
+      <div className="mx-2 h-6 w-px bg-border" />
+      <TempoControls disabled={disabled} />
 
       <div className="ml-auto flex items-center gap-1">
         <Button compact variant="ghost" title="Diminuir zoom (-)" aria-label="Diminuir zoom" disabled={disabled || zoomLevel === 0}

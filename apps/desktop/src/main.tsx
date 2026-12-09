@@ -25,7 +25,8 @@ if (import.meta.env.DEV) {
     import("./stores/navStore"),
     import("./features/mixer/meters"),
     import("./features/studio/waveView"),
-  ]).then(([{ useImportStore }, { audioEngine }, { useStudioStore }, { useSeparationStore }, { useNavStore }, meters, view]) => {
+    import("./stores/beatsStore"),
+  ]).then(([{ useImportStore }, { audioEngine, metronome }, { useStudioStore }, { useSeparationStore }, { useNavStore }, meters, view, { useBeatsStore }]) => {
     Object.assign(window, {
       __mlabDev: {
         importFile: (path: string) => useImportStore.getState().start(path),
@@ -35,6 +36,8 @@ if (import.meta.env.DEV) {
         nav: () => useNavStore.getState(),
         clips: () => meters.clipState(),
         view: () => view.waveView(),
+        metronome,
+        beats: () => useBeatsStore.getState(),
       },
     });
   });

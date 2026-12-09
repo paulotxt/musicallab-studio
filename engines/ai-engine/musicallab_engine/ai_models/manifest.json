@@ -1,6 +1,6 @@
 {
   "manifest_version": 1,
-  "allowed_hosts": ["dl.fbaipublicfiles.com", "huggingface.co", ".hf.co"],
+  "allowed_hosts": ["dl.fbaipublicfiles.com", "huggingface.co", ".hf.co", "cloud.cp.jku.at"],
   "models": [
     {
       "id": "htdemucs",
@@ -105,6 +105,26 @@
           "url": "https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/955717e8-8726e21a.th",
           "size": 84141911,
           "sha256": "8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4"
+        }
+      ],
+      "weights": null
+    },
+    {
+      "id": "beat_this_final0",
+      "family": "beat_this",
+      "pipeline": "beat_this",
+      "name": "Beat This! (batidas e tempos fortes)",
+      "description": "Detecta as batidas e o primeiro tempo de cada compasso; o BPM sai das batidas. Usado na ferramenta de tempo e no metrônomo.",
+      "version": "1.1.0-final0",
+      "license": "MIT (código e pesos, CPJKU/beat_this); parte das músicas de treino tem copyright",
+      "recommended": true,
+      "sources": [],
+      "files": [
+        {
+          "name": "final0.ckpt",
+          "url": "https://cloud.cp.jku.at/public.php/dav/files/7ik4RrBKTS273gp/final0.ckpt",
+          "size": 81058141,
+          "sha256": "8c328b45f59d8dd3dff219253ff6a8d6482be57d0133a29140e2febbf8eb8331"
         }
       ],
       "weights": null

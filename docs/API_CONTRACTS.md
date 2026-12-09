@@ -91,6 +91,26 @@ Progresso real de `download_model`: bytes baixados / total (até 97 %), depois "
 
 `gain_db = −60` significa silêncio (−∞). Os stems copiados do cache para outro projeto começam neutros: o mix não é copiado.
 
+## Rotas — Fase 05
+
+| Método | Caminho | Corpo | Resposta |
+|---|---|---|---|
+| GET | `/projects/{id}/beats` | — | `200 Beats` ou `200 null` (ainda não analisado) |
+| POST | `/projects/{id}/beats` | `{model_id}` (`^[a-z0-9_]{1,64}$`) | `202 {job, beats: null}` análise iniciada; `200 {job: null, beats}` já analisado (cache do projeto ou cópia de outro projeto com o mesmo original, `device = "cache"`). `400` modelo que não é de batidas; `409` projeto sem original, modelo não instalado ou análise já em andamento |
+| PUT | `/analyses/{id}/beats` | `BeatsEdit` | `200 Beats` com `edited = true` e BPM recalculado; `422` grade inválida (fora da música, fora de ordem, batidas a menos de 0,1 s, tempo forte que não é batida) |
+| POST | `/analyses/{id}/beats/reset` | — | `200 Beats` de volta ao detectado, `edited = false` |
+
+`POST /separations` passou a recusar com `400` um modelo que não é de separação. `DELETE /models/{id}` também recusa (`409`) enquanto há job de batidas ativo.
+
+### Beats
+```json
+{"id": "uuid", "project_id": "uuid", "track_id": "uuid|null", "model_id": "beat_this_final0",
+ "device": "cuda|cpu|cache", "processing_s": 2.0, "bpm": 137.95, "beats_per_bar": 4,
+ "beats": [0.04, 0.9, 1.36], "downbeats": [0.04], "detected_bpm": 137.95, "detected_beat_count": 424,
+ "edited": false, "created_at": "iso"}
+```
+`BeatsEdit`: `{"beats": [...], "downbeats": [...], "beats_per_bar": 4}` (`beats_per_bar` opcional; cada tempo forte precisa estar em `beats`). `AiModel` ganhou `kind`: `"separation"` ou `"beats"`.
+
 ### AiModel
 ```json
 {"id": "htdemucs", "family": "demucs", "name": "HT Demucs", "description": "…", "version": "4.0.1",

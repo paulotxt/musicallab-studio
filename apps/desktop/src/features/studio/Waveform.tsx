@@ -128,8 +128,13 @@ export function Waveform() {
     const ws = wsRef.current;
     if (!ws || fitPps <= 0) return;
     const pps = pixelsPerSecond(zoomLevel, fitPps);
-    ws.zoom(pps);
-    setWaveView(ws, pps); // the stem lanes follow this view
+    const apply = () => {
+      ws.zoom(pps);
+      setWaveView(ws, pps); // the stem lanes and the beat strip follow this view
+    };
+    // zoom() throws "No audio loaded" until WaveSurfer has taken in the peaks.
+    if (ws.getDecodedData()) apply();
+    else return ws.once("decode", apply);
   }, [zoomLevel, fitPps]);
 
   // Selection from the store (cleared with Escape / button).

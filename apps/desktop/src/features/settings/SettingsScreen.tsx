@@ -107,7 +107,7 @@ const UPCOMING = [
   ["Modelos de IA", "Fase 03"],
   ["Desempenho (perfis)", "Fase 03"],
   ["Exportação", "Fase 03"],
-  ["Atalhos personalizáveis (os padrão já funcionam no Studio)", "Fase 05"],
+  ["Atalhos personalizáveis (os padrão já funcionam no Studio)", "Sem fase definida"],
 ] as const;
 
 export function SettingsScreen() {

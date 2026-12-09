@@ -3,9 +3,11 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
+import { signalsmithWorklet } from "./signalsmithWorklet.ts";
+
 // Tauri expects a fixed dev port and must not be hidden by Vite's screen clearing.
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), signalsmithWorklet()],
   clearScreen: false,
   server: {
     port: 1420,

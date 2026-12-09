@@ -17,6 +17,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from musicallab_engine import __version__
 from musicallab_engine.ai_models.downloader import JOB_TYPE as DOWNLOAD_JOB_TYPE
 from musicallab_engine.ai_models.downloader import make_download_handler, remove_partial_downloads
+from musicallab_engine.analysis.beats_job import JOB_TYPE as BEATS_JOB_TYPE
+from musicallab_engine.analysis.beats_job import make_beats_handler
 from musicallab_engine.api.routes import router
 from musicallab_engine.audio.importer import JOB_TYPE as IMPORT_JOB_TYPE
 from musicallab_engine.audio.importer import make_import_handler
@@ -70,6 +72,7 @@ def create_app(settings: Settings) -> FastAPI:
     job_manager.register(
         SEPARATION_JOB_TYPE, make_separation_handler(settings, session_factory), queue="gpu"
     )
+    job_manager.register(BEATS_JOB_TYPE, make_beats_handler(settings, session_factory), queue="gpu")
     job_manager.recover_interrupted()
     _remove_stale_staging(settings)
     remove_partial_downloads(settings)

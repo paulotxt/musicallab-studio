@@ -63,10 +63,21 @@ Download pelo Hugging Face (CDN `*.hf.co`), com tamanho e SHA-256 fixados. Pesos
 
 | Tarefa | Abordagem inicial | Fase |
 |---|---|---|
-| BPM e batidas | librosa (onset envelope + programação dinâmica); avaliar beat_this após checar a licença | 05 |
-| Compassos | heurística sobre batidas fortes; marcada como estimativa | 05 |
+| BPM e batidas | **Beat This! `final0`** (implementado, abaixo) | 05 |
+| Compassos | tempos fortes do próprio Beat This!; tempos por compasso = contagem mais comum entre tempos fortes seguidos; corrigível na UI | 05 |
 | Acordes | chroma CQT + templates (maior, menor, 7, maj7, m7, dim, sus) + suavização HMM/Viterbi, com confiança por segmento | 06 |
 | Tonalidade | perfis Krumhansl-Schmuckler sobre chroma agregado, com confiança | 06 |
+
+### Batidas — Beat This! (Fase 05, ADR-018)
+- Modelo `beat_this_final0` no manifesto: `final0.ckpt` (81 MB) do servidor da JKU, SHA-256 fixado, licença MIT (código e pesos). Escolha do usuário. `kind = "beats"`: aparece na tela Separação com o aviso "Usado no painel Tempo do Studio" e não entra no seletor de separação.
+- Pacote `beat-this==1.1.0` (extra `ml`). Só o modelo e o espectrograma são usados. O áudio chega pelo FFmpeg já em 22,05 kHz mono, então o `soxr` não é instalado.
+- Job `beats` na fila de GPU. A música inteira é processada em trechos de 30 s (o tamanho do treino) com bordas sobrepostas; todo quadro é coberto, e há progresso e cancelamento por trecho. Pós-processamento mínimo (picos), sem DBN. Falta de VRAM refaz na CPU.
+- Cache: chave = SHA-256 do original + modelo + hash dos pesos + parâmetros. A mesma música em outro projeto é copiada (`device = "cache"`).
+- Resultado em `analyses` (`analysis_type = "beats"`): batidas, tempos fortes, tempos por compasso, BPM (média dos intervalos a até 15 % da mediana), a grade detectada (para "Restaurar") e a flag `edited`.
+- Medido: "Laços" (4:09) leva 2,0 s na RTX 4060 e dá 137,95 BPM. 98,6 % das batidas caem num ataque da bateria separada (≤ 70 ms), com desvio mediano de 0 ms. Na música sintética de 120 BPM: 120,0 BPM, erro médio de 9,9 ms e máximo de 20 ms (a resolução do modelo é 50 quadros/s).
+- Limitações:
+  - O modelo pode escolher o dobro ou a metade do andamento que um músico contaria. "Laços" talvez seja contada a 69 BPM. Os botões ½× e 2× corrigem.
+  - O compasso sai da contagem entre tempos fortes. A música sintética 4/4 (bumbo nos tempos 1 e 3) veio como 2 tempos por compasso.
 
 Resultados de análise sempre carregam confiança quando o método a fornece. A UI exibe estimativas como estimativas.
 

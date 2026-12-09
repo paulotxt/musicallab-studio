@@ -1,6 +1,7 @@
 # Exact environment of the engine venv. Install with --no-deps (every transitive package is
 # pinned here): demucs 4.0.1 declares lameenc (MP3 encoder, unused: FFmpeg writes our files) and
-# its newer torchaudio pin, which we deliberately do not install.
+# its newer torchaudio pin, which we deliberately do not install; beat-this 1.1.0 declares soxr, unused
+# (FFmpeg resamples; beat_this.inference, the only importer of soxr, is never imported).
 #   python -m pip install --no-deps -r requirements.lock
 # torch/torchaudio are CUDA 13.0 builds from the PyTorch index
 --extra-index-url https://download.pytorch.org/whl/cu130
@@ -8,6 +9,7 @@ alembic==1.20.1
 annotated-doc==0.0.7
 annotated-types==0.8.0
 anyio==4.16.0
+beat-this==1.1.0
 certifi==2026.11.20
 click==8.5.1
 cloudpickle==3.1.3

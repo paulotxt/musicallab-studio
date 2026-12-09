@@ -91,12 +91,35 @@
   - Studio com as 4 faixas e original intacto.
 - Regressão: as aceitações das Fases 03 e 04. A da F03 agora procura os 3 cartões Demucs, e não "exatamente 3 cartões".
 
+## Fase 05 — o que é testado
+
+- Motor (`tests/test_beats.py`):
+  - grade: BPM robusto, tempos por compasso, `validate` (fora da música, ordem, 100 ms, tempo forte que não é batida) e `clean`;
+  - trechos de 30 s: divisão e junção cobrem todos os quadros;
+  - manifesto e `kind`;
+  - com um backend falso: job e rotas, cache no projeto, cópia para outro projeto, edição, validação `422`, restauração, falta de VRAM refaz na CPU, pré-condições (`409`, `400` para modelo de outro tipo), chave de cache e chaves do `data_json`;
+  - opcional com pesos reais (`MLAB_TEST_MODELS_DIR` contendo `beat_this/final0.ckpt`): padrão de bateria sintético.
+  - O teste real do `htdemucs` agora pula quando a pasta não tem os arquivos dele, como os outros testes com pesos reais.
+- UI (vitest):
+  - `AudioEngine.test.ts`: 10 testes de velocidade e tom com nó de stretch falso (troca de caminho, crossfade, janela de blocos, loop, falha do worklet, limite de camadas);
+  - `transport.test.ts`: `rate` e `leadRate`;
+  - `metronome.test.ts`: cliques em 1×, 0,5×, antes de uma mudança agendada, antes de começar, no loop; count-in (acentos, primeiro tempo uma batida depois, velocidade, 2 compassos);
+  - `gridEdit.test.ts`: ½×, 2×, deslocamento, 1º tempo, compasso, tap;
+  - `beatDraw.test.ts`: marcas visíveis com número do compasso e encaixe na batida.
+- No app real (`tests/integration/phase05_acceptance.py [--project ID]`, 22 verificações):
+  - uma música sintética (bateria 120 BPM a partir de 0,5 s + tom de 440 Hz) é importada e analisada: BPM, erro das batidas contra a grade verdadeira, painel e faixa de batidas na tela;
+  - tom por FFT da saída do master e velocidade pelo transporte em 1×/0 st, 1×/+3 st, 0,75×/0 st, 0,75×/+3 st, 1,25×/−2 st e de volta a 1×: tolerância de 10 cents e 0,01×, caminho certo;
+  - continuidade da troca direto → stretch → direto, pelos ataques da bateria no áudio capturado (a captura tem atraso constante próprio; o caminho direto é a referência, tolerância de 10 ms);
+  - metrônomo e count-in: 4 cliques a cada 0,5 s com acento no 1, primeiro tempo uma batida depois, cliques onde o transporte toca cada batida, espaçamento após mudar para 0,75×, nenhum clique duplicado, edição salva e restaurada. A verificação "pausa cancela os pendentes" lê o `history`, que o próprio replanejamento limpa: ela prova que o código rodou, não que o som parou;
+  - count-in **ouvido**, em 1×/0 st e em 0,75×/+2 st (caminho stretch): cliques e bateria capturados juntos do master, então o atraso da captura se cancela. 4 cliques no período certo, e o primeiro bumbo a uma batida do último clique (tolerância 10 ms);
+  - `--project ID` (projeto com stems): batidas da música real contra os ataques da bateria separada (≥ 90 % a até 70 ms).
+- CSP de produção: `npx tauri build --debug --no-bundle` embute o front com a CSP real e ainda usa o motor do venv. Abrir o exe com a porta CDP, abrir uma música pela UI, mudar velocidade e tom e conferir que o nó do worklet existe, não emite `processorerror` e produz som. Esse build não tem o atalho de desenvolvimento (`__mlabDev`), por isso a verificação usa só a UI.
+
 ## Fases seguintes
 
 | Recurso | Teste |
 |---|---|
-| Velocidade/tom | Duração esperada após stretch; pitch medido por autocorrelação |
-| BPM/acordes | Sinais sintéticos com BPM e progressão conhecidos |
+| Acordes | Sinais sintéticos com progressão conhecida |
 | Exportação | ffprobe do arquivo exportado: formato, taxa, canais, duração |
 | Desempenho | Uso de memória, CPU e VRAM durante separação; reprodução sem underruns durante jobs |
 
