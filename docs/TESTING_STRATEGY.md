@@ -129,6 +129,32 @@
   - `--long`: música de ~30 min com 6 stems: memória no início, perto do fim, a 0,75×/+2 st e no wrap de um loop da música inteira; fim da música; sem underruns; memória do processo de renderização do WebView2.
 - Os roteiros F03, F04 e F05 leem as camadas por `engine.readLayer` e a memória por `engine.memory`.
 
+## Fase 06 — o que é testado
+
+- Motor (`tests/test_chords.py`):
+  - rótulos Harte (`parse`) e todos os ~170 rótulos que o decodificador pode emitir;
+  - tonalidade das cadências I–IV–V7–vi–IV–V–I e i–iv–V7–i–VI–V–i nas 24 tonalidades; sem acordes, sem tom; modulação Dó → Ré começando exatamente no primeiro acorde de Ré; um acorde emprestado de 2 s não vira modulação;
+  - estrutura de um "CQT" sintético A B A B (fronteiras exatas e letras);
+  - segmentos e confiança a partir de probabilidades conhecidas; LSTM para a CPU quando o cuDNN recusa (com CUDA);
+  - manifesto (5 arquivos, URL com commit fixo, host permitido) e recusa de entrada com menos de 5 arquivos;
+  - com um backend falso: job e rotas, cache no projeto, cópia para outro projeto, falta de VRAM refaz na CPU, pré-condições (`409`, `400`, `404`, `422`), chave de cache e chaves do `data_json`;
+  - opcional com pesos reais (`MLAB_TEST_MODELS_DIR` contendo `chords/lv_chordia_s0..4.sdict`): acordes tipo piano C, G/B, Am, F, G7, C com raiz e maior/menor certos, trocas a < 150 ms e tom Dó maior.
+- UI (vitest, `features/chords/chords.test.ts` e `shortcuts.test.ts`): cifra brasileira, transposição e grafia pelo tom e pelas regiões, compassos da cifra (anacruse, acordes curtos ignorados, dois acordes no compasso), cabeçalho, seções, mudança de tom, nome de arquivo seguro, navegação (acorde atual e próximo pulando `N`, anterior reinicia o atual) e atalhos `, . < >`.
+- No app real (`tests/integration/phase06_acceptance.py [--project ID] [--no-save-dialog]`):
+  - música sintética em Sol (bateria 120 BPM + acordes tipo piano trocando a cada tempo forte, partes A B A B): download do modelo pelo motor no primeiro uso, acerto de acordes no tempo, atraso das trocas, tom, ausência de modulação falsa, fronteiras e padrão das partes;
+  - sincronia: acorde mostrado no painel parado e tocando contra a partitura na posição do transporte; clique na faixa de acordes; `.` `,` `>`; clique na parte seleciona;
+  - transposição: nomes seguem o tom da reprodução, ajuste da cifra compensa e soma, opção de não seguir;
+  - cifra: cabeçalho, primeiro acorde de cada compasso, seções; o diálogo nativo Salvar (dirigido por SendKeys) grava o arquivo igual ao texto, em UTF-8 com BOM;
+  - `--project ID`: análise de uma música real e a cifra gravada na pasta de saída, para conferir de ouvido.
+
+## Fase 07 — o que é testado
+
+- Motor (`tests/test_runtime_pack.py`): manifesto do `torch_cuda` (2 wheels de download.pytorch.org, tamanho e hash); instalar e ativar com o motor empacotado ou não, com e sem driver, driver antigo, torch já importado; nomes perigosos no wheel (`..`, absolutos, com unidade, `\`) recusados sem deixar pasta; caminhos acima de 260 caracteres; remover em uso marca e apaga na partida; rotas (`409` com o motivo, instalação, wheels apagados, `available`/`active`, remoção).
+- Build (`infrastructure/scripts/build_engine_runtime.py`): teste de fumaça com o Python embutido (imports, torch CPU, `sys.path` sem nada fora do runtime).
+- No app (`tests/integration/phase07_acceptance.py [--install-dir DIR] [--expect-device cpu|cuda] out_dir`): só o que um build de release tem — CDP, o proxy IPC do próprio app (`engine_status`, `engine_request`) e cliques reais na UI, sem `__mlabDev`. Roda com o Python embutido do app instalado. Confere: motor pronto e processo do runtime empacotado; hardware e oferta do pacote GPU; modelos (baixa os que faltam); uma música nova a cada execução (sem cache): importação, batidas, acordes (C G Am F), separação em 4 stems, cache de reprodução, dispositivo de cada job; projeto abre pela biblioteca e o Play anda o relógio.
+- Windows Sandbox (`infrastructure/sandbox/run-sandbox-test.ps1`): Windows limpo, sem Python, FFmpeg nem GPU. Instala em modo silencioso, abre o app como um usuário e grava um print da tela (`app-window.png`), depois roda o roteiro com `--direct-engine`: o WebView2 do Sandbox ignora `--remote-debugging-port` (variável de ambiente e chave de registro), então o roteiro abre o motor instalado como o supervisor do Rust faz (mesmo Python, flags, pasta e variáveis; token e pasta de dados próprios) e faz todas as checagens do motor pela API. Resultados em `build/sandbox/results`.
+- `test_runtime_pack.py::test_downloads_trust_certifi_roots`: com o repositório do sistema vazio, o downloader ainda tem as raízes do `certifi` e exige certificado e nome do host.
+
 ## Fases seguintes
 
 | Recurso | Teste |

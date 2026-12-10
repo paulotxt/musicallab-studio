@@ -65,8 +65,9 @@ Download pelo Hugging Face (CDN `*.hf.co`), com tamanho e SHA-256 fixados. Pesos
 |---|---|---|
 | BPM e batidas | **Beat This! `final0`** (implementado, abaixo) | 05 |
 | Compassos | tempos fortes do próprio Beat This!; tempos por compasso = contagem mais comum entre tempos fortes seguidos; corrigível na UI | 05 |
-| Acordes | chroma CQT + templates (maior, menor, 7, maj7, m7, dim, sus) + suavização HMM/Viterbi, com confiança por segmento | 06 |
-| Tonalidade | perfis Krumhansl-Schmuckler sobre chroma agregado, com confiança | 06 |
+| Acordes | **lv-chordia** (implementado, abaixo): conjunto de 5 redes + Viterbi, ~170 acordes, confiança por segmento | 06 |
+| Tonalidade | perfis Krumhansl-Kessler sobre os acordes detectados, regiões de tom (modulações) por Viterbi, com confiança | 06 |
+| Estrutura | novidade de Foote (croma + timbre) para as fronteiras, histogramas de acordes para as letras (A, B, C…) | 06 |
 
 ### Batidas — Beat This! (Fase 05, ADR-018)
 - Modelo `beat_this_final0` no manifesto: `final0.ckpt` (81 MB) do servidor da JKU, SHA-256 fixado, licença MIT (código e pesos). Escolha do usuário. `kind = "beats"`: aparece na tela Separação com o aviso "Usado no painel Tempo do Studio" e não entra no seletor de separação.
@@ -79,8 +80,27 @@ Download pelo Hugging Face (CDN `*.hf.co`), com tamanho e SHA-256 fixados. Pesos
   - O modelo pode escolher o dobro ou a metade do andamento que um músico contaria. "Laços" talvez seja contada a 69 BPM. Os botões ½× e 2× corrigem.
   - O compasso sai da contagem entre tempos fortes. A música sintética 4/4 (bumbo nos tempos 1 e 3) veio como 2 tempos por compasso.
 
+### Acordes — lv-chordia (Fase 06, ADR-020)
+- Modelo `lv_chordia` no manifesto (`kind = "chords"`, família `chords`): 5 arquivos `lv_chordia_s0..4.sdict` (29 MB no total) baixados de `raw.githubusercontent.com/openmirlab/lv-chordia/<commit 91f77c5>/weights/…`, tamanho e SHA-256 fixados (os mesmos do `checkpoints.toml` do repositório). Escolha do usuário. Aparece na tela Separação com o aviso "Usado no painel Harmonia do Studio"; o painel baixa sozinho no primeiro uso.
+- Núcleo de inferência copiado em `analysis/lv_chordia/` (MIT, Music X Lab): `chordnet.py` (rede), `complex_chord.py` (álgebra de acordes), `xhmm.py` (Viterbi), `submission_chord_list.txt`. O pacote `lv-chordia` não é instalado. Depende de `librosa` 0.11 (CQT híbrida) e de `scipy`/`scikit-learn` (estrutura).
+- Rótulos no formato Harte (`C:maj`, `A:min7`, `G:maj/3`, `N`); a UI converte para cifra.
+- Validação do código copiado: resultado idêntico ao de referência do repositório (`yellow.wav`, 11 segmentos) em CPU e GPU.
+- Medido: acordes sintéticos tipo piano (C, G/B, Am, F, G7, C) com raiz e maior/menor certos e trocas a < 150 ms (pytest com pesos reais); "Laços" em 4 s com confiança mediana 0,85; 29 min em 17 s.
+- Limitações: estimativa automática (sem conferência humana o acorde pode errar a qualidade ou a inversão); o vocabulário não tem 6ª nem add9; pesos sem licença própria (LICENSE_AUDIT).
+
 Resultados de análise sempre carregam confiança quando o método a fornece. A UI exibe estimativas como estimativas.
 
 ## Distribuição dos modelos (Fase 07)
 
 Os pesos não entram no instalador. Implementado na F03 (ADR-013): o manifesto versionado fica dentro do pacote do motor (`musicallab_engine/ai_models/manifest.json`, e não em `infrastructure/model-manifests/` como previsto, para ser empacotado junto com o código que o lê) e registra nome, versão, URL, tamanho, SHA-256 e licença de cada peso. O app baixa sob demanda pela tela Separação, verifica o hash e registra em `installed_models`. Depois do download, tudo funciona offline.
+### Pacote de aceleração GPU (Fase 07)
+
+O instalador leva o PyTorch só para CPU. Com GPU NVIDIA, a tela Separação oferece o item **Aceleração GPU (NVIDIA CUDA)** (`torch_cuda`, tipo `runtime`, `recommended: false`), baixado pelo mesmo downloader verificado (ADR-021):
+
+| Item | Arquivos | Tamanho | Origem |
+|---|---|---|---|
+| `torch_cuda` 2.14.1-cu130 | `torch-2.14.1+cu130-cp312-cp312-win_amd64.whl` + `torchaudio-2.11.0+cu130-cp312-cp312-win_amd64.whl` | 1,99 GB baixados; ~2,9 GB instalados em `<data_dir>/runtime/` | `download.pytorch.org` (host novo na lista do manifesto), tamanho e SHA-256 fixados |
+
+- Exige driver NVIDIA com CUDA ≥ 13.0. Sem GPU NVIDIA ou com driver antigo, o cartão mostra o motivo e não deixa baixar (`409`).
+- Depois de instalar, vale ao reiniciar o motor (botão "Reiniciar motor" no cartão). Remover em uso apaga na próxima partida.
+- Medido nesta máquina: download e instalação em ~60 s; depois do reinício, batidas 1,5 s, acordes 27 s e separação `htdemucs` 3,6 s numa música sintética de 25 s, tudo em `cuda`.

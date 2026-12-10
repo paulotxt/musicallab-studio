@@ -212,8 +212,50 @@ Limitações conhecidas:
 - A primeira abertura decodifica cada camada (0,1–0,4 s por camada de 4 min nesta máquina); depois é imediata.
 - O teste da grade de uma música real (F05) usa a grade salva: uma grade editada na UI (½×, 2×) faz o teste falhar. Rodar com um projeto sem edição.
 
-## Fase 06 — Inteligência musical ⬜
-Acordes com timestamps e confiança, tonalidade, transposição de cifras, navegação, exportação de cifras, estrutura.
+## Fase 06 — Inteligência musical ✅ (2026-12-09)
+Decisões do usuário: motor lv-chordia; cifra em texto por compasso (.txt) com tom e BPM; nomes seguem o tom da reprodução + ajuste só da cifra; seções com letras A/B/C (ADR-020).
+- [x] Motor: núcleo de inferência do lv-chordia copiado (MIT) e conferido contra o resultado de referência do repositório (idêntico em CPU e GPU); job `analyze_chords` na fila de GPU com cache por SHA-256 + modelo + pesos + parâmetros, cópia entre projetos, falta de VRAM refaz na CPU, LSTM na CPU quando o cuDNN recusa sequências longas; tonalidade pelos acordes (Krumhansl-Kessler) com regiões de modulação; estrutura por novidade de Foote + agrupamento de acordes; rotas `GET/POST /projects/{id}/chords`; modelo no manifesto (5 arquivos, commit e SHA-256 fixados); librosa 0.11 no lock — `test_chords.py` 39 testes + 1 com pesos reais (acordes tipo piano: raiz e maior/menor certos, trocas a < 150 ms)
+- [x] UI: faixa de seções e acordes sob a faixa de batidas, painel Harmonia (tom e regiões, acorde atual/próximo, navegação, `,` `.` `<` `>`, "Repetir esta parte", seguir o tom + ajuste da cifra), cifra brasileira com grafia pelo tom, exportação por compasso; comando Rust `save_text_file` (diálogo nativo Salvar, só `.txt`, até 2 MB, WebView não passa caminho) — vitest com 129 testes, `tsc` limpo, `cargo test` do nome de arquivo seguro
+- [x] Critério de aceitação — "informação musical sincronizada com o áudio" — no app real: **29/29** (`phase06_acceptance.py --project` com "Laços"):
+  - música sintética em Sol (bateria 120 BPM, acordes trocando a cada compasso, partes A B A B): modelo baixado pelo app no primeiro uso, análise em 12,3 s com o download; acordes certos (raiz e maior/menor) em 100 % de 1122 pontos; trocas com atraso mediano de 13 ms e máximo de 37 ms; tom Sol maior sem modulação falsa; fronteiras das partes a ≤ 0,02 s; padrão A B A B;
+  - sincronia: o painel mostra o acorde sob o cursor parado (11/11) e tocando (46/46 amostras fora de ±200 ms das trocas); clique no acorde vai ao início dele; `.` `,` `>` e clique na parte;
+  - transposição: +2 st mostra A; ajuste −2 volta a G; sem seguir o tom fica G; +2 e +5 dá D; nome do arquivo com o tom;
+  - cifra: cabeçalho, 33/33 compassos com o acorde certo, 4 seções; o diálogo nativo Salvar gravou o arquivo igual ao texto, UTF-8 com BOM;
+  - "Laços": 71 acordes em 2,4 s no motor (GPU), confiança mediana 0,85, Dó maior com modulação para Ré maior a 2:14, 16 seções.
+- [x] Regressão no app real: Fase 02 com 21/21, Fase 03 com 21/21 (cache de separação), Fase 04 com 43/43, Voz refinada com 17/17, Fase 05 com 22/22 e decodificação sob demanda com 18/18. Na primeira rodada a F05 deu 21/22 (bumbo do count-in ouvido 21 ms depois do esperado em 1×) e a sob demanda falhou em 3 execuções seguidas, cada vez num ponto diferente: loop 70,5–72,9 s; trecho 1× com o player divergindo a partir de +1,0 s (430.592 de 479.040 amostras, 0 underruns, fora de uma emenda de bloco); master que não alinhou com o PCM na captura do loop, com o player certo na mesma gravação. Reexecutadas, passaram, inclusive a sequência F06 → sob demanda. Não reproduzida em 24 capturas diretas de 10 s (12 com a faixa de acordes desenhando, 12 sem a análise) nem depois de mudar o tom com o transporte parado (master = player, 0 amostras diferentes). Fica registrada como instabilidade a investigar.
+- [x] Conferência pelo usuário dos acordes de "Laços" na cifra exportada: conferem (2026-12-09). O critério automático usa uma música sintética de gabarito conhecido.
 
-## Fase 07 — Distribuição ⬜
-Sidecar PyInstaller, FFmpeg LGPL, instalador NSIS/MSI, download de modelos, testes em Windows limpo, auditoria final de licenças.
+Limitações conhecidas:
+- Acordes e estrutura são estimativas. O vocabulário do modelo não tem 6ª nem add9; inversões podem sair erradas.
+- Duas partes seguidas com a mesma letra (ex.: B em 1:33 e B em 1:43 em "Laços") indicam que a parte se repete logo em seguida; não são juntadas.
+- Letras de seção indicam material harmônico parecido; não distinguem refrão de verso com os mesmos acordes, e um refrão repetido em outro tom recebe outra letra.
+- A cifra exige a grade de batidas (compassos). Uma grade com o dobro ou a metade do andamento gera compassos com metade ou o dobro do tamanho.
+- Pesos do lv-chordia sem licença própria: aprovado para uso local, rever antes da F07.
+- O numba (librosa) compila na primeira análise de cada execução do motor; o cache dele e o empacotamento ficam para a F07.
+
+## Fase 07 — Distribuição ✅ (2026-12-10)
+Escopo previsto: sidecar PyInstaller, FFmpeg LGPL, instalador NSIS/MSI, download de modelos, testes em Windows limpo, auditoria final de licenças.
+
+Decisões do usuário (2026-12-09): instalador com torch CPU + pacote GPU baixado pelo app; FFmpeg LGPL shared do FFmpeg-Builds; teste limpo no Windows Sandbox; sem assinatura de código por enquanto (ADR-021). O PyInstaller foi trocado pelo Python *embeddable* oficial.
+- [x] FFmpeg LGPLv3 shared (n8.1.4, build datado, SHA-256 fixado; `setup-ffmpeg-lgpl.ps1`). Regressões com ele no app: Fase 02 21/21 (também com o FFmpeg GPL escondido), Fase 03 21/21, sob demanda 8/8, Fase 06 27/27; suíte do motor verde
+- [x] Runtime do motor (`build_engine_runtime.py`): CPython 3.12.10 embeddable, `site-packages` do lock com torch 2.14.1+cpu, FFmpeg LGPL, `THIRD_PARTY_NOTICES.txt`, `compileall`, teste de fumaça — 1141 MB, 22 mil arquivos. Rust: `resource_dir/engine` em release, `MLAB_ENGINE_DIR` em debug. Regressões com esse motor (CPU): Fase 02 21/21, Fase 03 22/23 (a única falha é "rodou na GPU", esperada com o torch CPU), Fase 05 21/21, Fase 06 27/27, sob demanda 8/8
+- [x] Pacote GPU `torch_cuda` (`runtime_pack.py`): download verificado de 1,99 GB, extração atômica com proteção contra *zip-slip* e caminhos longos (`\?\`; a primeira instalação falhou com `WinError 206` e virou teste), ativação antes de importar o torch se o driver tem CUDA ≥ 13.0, reinício pelo cartão, remoção em uso na próxima partida — `test_runtime_pack.py` 11 testes
+- [x] Runtime do Visual C++ *app-local*: a varredura das importações de todos os PE do runtime achou `msvcp140.dll`, `vcruntime140_threads.dll`, `msvcp140_atomic_wait.dll` e `vcomp140.dll` vindo do System32 desta máquina (VC++ redistribuível instalado); num Windows limpo o motor não abriria. Decisão do usuário: copiar as DLLs do VS 2022 para `engine/python`. O teste de fumaça agora exige que todas venham do runtime
+- [x] Instalador NSIS por usuário, LZMA: **247,3 MiB** (`MusicalLab Studio_0.1.0_x64-setup.exe`), sem a seam de dev no bundle. Ferramentas do NSIS baixadas pelo próprio Tauri (GitHub tauri-apps, hash conferido) para `%LOCALAPPDATA%\tauri`
+- [x] Critério nesta máquina, app instalado pelo instalador (`phase07_acceptance.py`, perfil sem dados anteriores):
+  - CPU, do zero: **16/16** — instalação silenciosa em 43 s; processo do motor = Python embutido da pasta instalada; modelos baixados e verificados pelo app (htdemucs 2 s, Beat This! 10 s, lv-chordia 6 s); música nova: batidas 120 BPM em 1,0 s, acordes 36/36 em 21 s, separação em 4 stems em 14,7 s, tudo em `cpu`; projeto abre pela biblioteca e o Play anda o relógio;
+  - pacote GPU pelo app instalado: download + instalação em 46 s, reinício do motor em 3,2 s, `2.14.1+cu130` em `cuda`; **16/16** com batidas 1,5 s, acordes 3,6 s e separação 3,1 s, tudo em `cuda`;
+  - remover o pacote em uso: marcado, apagado na partida seguinte, motor volta ao torch CPU;
+  - desinstalação silenciosa: pasta e registro removidos, dados do usuário (projetos, modelos) preservados.
+- [x] Auditoria de licenças fechada para o instalador (`LICENSE_AUDIT.md`): tudo OK ou OK com ressalva (LGPL dinâmica), exceto a Intel OpenMP do wheel do PyTorch (VERIFICAR). Pesos e pacote GPU não vão no instalador
+- [x] Critério num **Windows limpo** (Windows Sandbox, 2026-12-10; `infrastructure\sandbox\run-sandbox-test.ps1`): sem Python, sem FFmpeg, sem GPU, sem VC++ redistribuível. Instalação silenciosa em 93 s; o app abre e mostra "Motor local: Conectado" (print `app-window.png`); **14/14** no roteiro com `--direct-engine`: Python embutido da pasta instalada, motor pronto em 2,6 s, pacote GPU não oferecido ("Nenhum driver NVIDIA encontrado"), os três modelos baixados e verificados, batidas 120 BPM em 1,6 s, acordes 36/36 em 21 s, separação em 4 stems em 17,9 s, tudo em `cpu`. O teste limpo achou dois defeitos, corrigidos antes do resultado final:
+  - downloads do Beat This! e do lv-chordia com `CERTIFICATE_VERIFY_FAILED`: um Windows novo baixa as raízes de certificado sob demanda e o OpenSSL não dispara isso. O downloader passou a confiar também no `certifi` (ADR-021), com teste;
+  - o WebView2 do Sandbox ignora `--remote-debugging-port` (variável de ambiente e chave de registro): o roteiro ganhou o modo `--direct-engine` (motor instalado aberto como o supervisor do Rust abre) e a interface é conferida por print.
+- [x] Instalador final de novo nesta máquina (pelo Explorer, CDP, interface completa): **16/16**
+- [x] Tela "Análise" removida do menu: era um aviso "Ainda não implementado · Fase 06", mas tempo, acordes, tom e estrutura já estão nos painéis do Music Studio
+
+Limitações conhecidas:
+- Instalador sem assinatura de código: o SmartScreen avisa na primeira execução.
+- Arquivos de licença do torch têm caminhos de até 141 caracteres: pasta de instalação com mais de ~115 caracteres passa do limite de 260 do Windows.
+- Só Windows x64; sem atualização automática; pacote GPU exige driver com CUDA ≥ 13.0.
+- O motor de desenvolvimento roda dentro da virtualização do app Claude quando iniciado por ele: dados em `%LOCALAPPDATA%\Packages\Claude_…\LocalCache`. O app instalado pelo Explorer usa `%LOCALAPPDATA%\com.musicallab.studio`.

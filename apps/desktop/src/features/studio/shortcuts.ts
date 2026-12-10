@@ -4,7 +4,9 @@ import { useEffect } from "react";
 
 import { audioEngine } from "../../audio/engineInstance";
 import { useBeatsStore } from "../../stores/beatsStore";
+import { useChordsStore } from "../../stores/chordsStore";
 import { useStudioStore } from "../../stores/studioStore";
+import { chordStep, sectionStep } from "../chords/chordNav";
 import { SKIP_SECONDS } from "./TransportBar";
 
 export type StudioAction =
@@ -15,7 +17,9 @@ export type StudioAction =
   | { type: "marker" }
   | { type: "zoom"; delta: number }
   | { type: "zoomReset" }
-  | { type: "clearSelection" };
+  | { type: "clearSelection" }
+  | { type: "chord"; direction: 1 | -1 }
+  | { type: "section"; direction: 1 | -1 };
 
 export const SHORTCUTS: { keys: string; action: string }[] = [
   { keys: "Espaço", action: "Reproduzir / pausar" },
@@ -25,6 +29,8 @@ export const SHORTCUTS: { keys: string; action: string }[] = [
   { keys: "M", action: "Adicionar marcador" },
   { keys: "+ / − / 0", action: "Zoom / ajustar à tela" },
   { keys: "Esc", action: "Limpar seleção" },
+  { keys: ", / .", action: "Acorde anterior / próximo" },
+  { keys: "< / >", action: "Parte anterior / próxima" },
 ];
 
 export function actionForKey(event: Pick<KeyboardEvent, "key" | "shiftKey" | "ctrlKey" | "metaKey" | "altKey">): StudioAction | null {
@@ -57,6 +63,14 @@ export function actionForKey(event: Pick<KeyboardEvent, "key" | "shiftKey" | "ct
       return { type: "zoomReset" };
     case "Escape":
       return { type: "clearSelection" };
+    case ",":
+      return { type: "chord", direction: -1 };
+    case ".":
+      return { type: "chord", direction: 1 };
+    case "<":
+      return { type: "section", direction: -1 };
+    case ">":
+      return { type: "section", direction: 1 };
     default:
       return null;
   }
@@ -111,6 +125,16 @@ export function useStudioShortcuts(enabled: boolean): void {
         case "clearSelection":
           studio.setSelection(null);
           break;
+        case "chord":
+        case "section": {
+          const analysis = useChordsStore.getState().analysis;
+          if (!analysis) break;
+          const to = action.type === "chord"
+            ? chordStep(analysis.chords, audioEngine.position, action.direction)
+            : sectionStep(analysis.sections, audioEngine.position, action.direction);
+          if (to !== null) audioEngine.seek(to);
+          break;
+        }
       }
     };
     window.addEventListener("keydown", onKey);

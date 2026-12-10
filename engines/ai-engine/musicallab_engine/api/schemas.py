@@ -208,7 +208,8 @@ class ModelOut(BaseModel):
     version: str
     license: str
     recommended: bool
-    # "separation" or "beats" (F05): which screen uses the model.
+    # "separation", "beats" (F05), "chords" (F06) or "runtime" (F07, the GPU pack): which screen
+    # uses the model.
     kind: str
     sources: list[str]
     size_bytes: int
@@ -216,6 +217,12 @@ class ModelOut(BaseModel):
     installed_at: datetime | None
     # Active download job, if any (pending/processing).
     download_job: JobOut | None
+    # False when this machine cannot use it (GPU pack: no NVIDIA driver with CUDA 13, or an engine
+    # that already has its own CUDA torch); the reason is shown instead of the download button.
+    available: bool = True
+    unavailable_reason: str | None = None
+    # GPU pack only: the running engine imported torch from it (False = installed, restart needed).
+    active: bool | None = None
 
 
 class SeparateIn(BaseModel):
@@ -280,3 +287,68 @@ class BeatsEdit(BaseModel):
     beats: list[float] = Field(max_length=20_000)
     downbeats: list[float] = Field(max_length=20_000)
     beats_per_bar: int | None = Field(default=None, ge=1, le=12)
+
+
+# -- chords, key and structure (Phase 06, ADR-020) -------------------------------------
+class ChordSegmentOut(BaseModel):
+    start: float
+    end: float
+    # Harte label as written by the model: "C:maj", "A:min7", "G:maj/3", "N" (no chord).
+    label: str
+    confidence: float
+
+
+class KeyCandidateOut(BaseModel):
+    key: str
+    score: float
+
+
+class KeyOut(BaseModel):
+    key: str  # "C:maj", "A:min"
+    tonic: str
+    pc: int
+    mode: str  # "major" | "minor"
+    score: float
+    confidence: float
+    candidates: list[KeyCandidateOut]
+
+
+class KeyRegionOut(BaseModel):
+    start: float
+    end: float
+    key: str
+    tonic: str
+    pc: int
+    mode: str
+    confidence: float
+
+
+class SectionOut(BaseModel):
+    start: float
+    end: float
+    label: str  # "A", "B"...: equal letters sound alike; no "verse"/"chorus" names
+
+
+class ChordsOut(BaseModel):
+    id: str
+    project_id: str
+    track_id: str | None
+    model_id: str
+    device: str
+    processing_s: float
+    chords: list[ChordSegmentOut]
+    key: KeyOut | None
+    keys: list[KeyRegionOut]
+    sections: list[SectionOut]
+    created_at: datetime
+
+
+class AnalyzeChordsIn(BaseModel):
+    model_id: str = Field(pattern=r"^[a-z0-9_]{1,64}$")
+
+
+class AnalyzeChordsOut(BaseModel):
+    """Either a job was started, or the song was already analysed (here or in another project)."""
+
+    job: JobOut | None
+    chords: ChordsOut | None

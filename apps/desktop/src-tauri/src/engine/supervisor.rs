@@ -33,12 +33,15 @@ fn lossy_lines<R: Read>(reader: R) -> impl Iterator<Item = String> {
 }
 
 /// How to launch the engine. In development it is the project venv's python, by absolute path
-/// (never via PATH: on Windows `python` may resolve to the Microsoft Store stub).
+/// (never via PATH: on Windows `python` may resolve to the Microsoft Store stub). In release it is
+/// the embedded CPython of the engine runtime shipped as a resource (ADR-021).
 #[derive(Debug, Clone)]
 pub struct EngineCommand {
     pub program: PathBuf,
     pub args: Vec<String>,
     pub cwd: PathBuf,
+    /// Extra environment for the engine (packaged runtime: MLAB_ENGINE_PACKAGED, MLAB_FFMPEG_DIR).
+    pub env: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -153,6 +156,7 @@ impl Supervisor {
             .env("OTEL_SDK_DISABLED", "true")
             .env_remove("PYTHONHOME")
             .env_remove("PYTHONPATH")
+            .envs(command.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -365,6 +369,7 @@ mod tests {
             program: python,
             args: vec!["-m".into(), "musicallab_engine".into()],
             cwd: root,
+            env: Vec::new(),
         })
     }
 

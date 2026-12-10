@@ -33,11 +33,24 @@ function StemChips({ sources }: { sources: string[] }) {
   );
 }
 
+function usedBy(kind: AiModel["kind"]): string {
+  switch (kind) {
+    case "beats":
+      return "Usado no painel Tempo do Studio";
+    case "chords":
+      return "Usado no painel Harmonia do Studio";
+    default:
+      return "Acelera a separação e as análises com a placa NVIDIA";
+  }
+}
+
 function ModelCard({ model }: { model: AiModel }) {
-  const { downloads, download, cancelDownload, removeModel } = useSeparationStore();
+  const { downloads, download, cancelDownload, removeModel, loadModels } = useSeparationStore();
+  const { restart, restarting } = useEngineStore();
   const [confirm, setConfirm] = useState(false);
   const job = downloads[model.id];
   const downloading = isActive(job);
+  const runtime = model.kind === "runtime";
   return (
     <li className="flex flex-col gap-2 rounded-md border border-border bg-surface-2/40 p-3" data-model={model.id}>
       <div className="flex items-center gap-2">
@@ -46,15 +59,33 @@ function ModelCard({ model }: { model: AiModel }) {
         <span className="ml-auto text-xs text-text-muted">{formatBytes(model.size_bytes)}</span>
       </div>
       <p className="text-xs text-text-muted">{model.description}</p>
-      {model.kind === "beats" ? (
-        <span className="w-fit rounded-sm border border-border px-1.5 py-0.5 text-[11px] text-text-muted">Usado no painel Tempo do Studio</span>
+      {model.kind !== "separation" ? (
+        <span className="w-fit rounded-sm border border-border px-1.5 py-0.5 text-[11px] text-text-muted">
+          {usedBy(model.kind)}
+        </span>
       ) : (
         <StemChips sources={model.sources} />
       )}
       <div className="flex items-center gap-2 text-xs">
-        {model.installed ? (
+        {model.installed && runtime && model.active === false ? (
           <>
-            <span className="text-success">Instalado</span>
+            <span className="text-warning">Instalada</span>
+            <span className="text-text-muted">· vale depois de reiniciar o motor</span>
+            <Button
+              compact
+              className="ml-auto"
+              disabled={restarting}
+              onClick={() => void restart().then(() => loadModels())}
+            >
+              {restarting ? "Reiniciando…" : "Reiniciar motor"}
+            </Button>
+            <Button compact variant="ghost" icon={<Trash2 size={12} />} onClick={() => setConfirm(true)}>
+              Remover
+            </Button>
+          </>
+        ) : model.installed ? (
+          <>
+            <span className="text-success">{runtime ? "Em uso" : "Instalado"}</span>
             <span className="text-text-muted">· versão {model.version} · {model.license}</span>
             <Button compact variant="ghost" className="ml-auto" icon={<Trash2 size={12} />} onClick={() => setConfirm(true)}>
               Remover
@@ -68,6 +99,10 @@ function ModelCard({ model }: { model: AiModel }) {
               Cancelar
             </Button>
           </>
+        ) : !model.available ? (
+          <span className="text-text-muted" data-testid="model-unavailable">
+            {model.unavailable_reason}
+          </span>
         ) : (
           <>
             <span className="text-text-muted">Não instalado · {model.license}</span>
@@ -82,7 +117,11 @@ function ModelCard({ model }: { model: AiModel }) {
       <ConfirmDialog
         open={confirm}
         title={`Remover ${model.name}?`}
-        message="Os arquivos do modelo serão apagados desta máquina. Stems já separados continuam nos projetos. Para usar o modelo de novo será preciso baixá-lo outra vez."
+        message={
+          runtime
+            ? "A aceleração GPU será apagada desta máquina (se estiver em uso, ao reiniciar o motor). O app volta a usar o processador."
+            : "Os arquivos do modelo serão apagados desta máquina. Stems já separados continuam nos projetos. Para usar o modelo de novo será preciso baixá-lo outra vez."
+        }
         confirmLabel="Remover"
         destructive
         onConfirm={() => {
@@ -282,8 +321,8 @@ export function SeparationScreen() {
           <div className="flex flex-col gap-3">
             <p className="flex items-start gap-1.5 text-xs text-text-muted">
               <HardDrive size={13} className="mt-0.5 shrink-0" />
-              Os pesos são baixados uma única vez do servidor oficial do Demucs (dl.fbaipublicfiles.com), conferidos
-              por SHA-256 e guardados nesta máquina. Nenhum áudio é enviado.
+              Os modelos são baixados uma única vez do servidor oficial de cada projeto, conferidos por SHA-256 e
+              guardados nesta máquina. Nenhum áudio é enviado.
             </p>
             {modelsError && (
               <p className="text-xs text-danger" role="alert">

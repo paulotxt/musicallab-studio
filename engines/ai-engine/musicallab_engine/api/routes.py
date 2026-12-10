@@ -16,15 +16,18 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
-from musicallab_engine import API_VERSION, __version__
+from musicallab_engine import API_VERSION, __version__, runtime_pack
 from musicallab_engine.api.deps import get_job_manager, get_session, get_settings
 from musicallab_engine.api.schemas import (
     SETTING_KEY_PATTERN,
     AnalyzeBeatsIn,
     AnalyzeBeatsOut,
+    AnalyzeChordsIn,
+    AnalyzeChordsOut,
     AudioFormatOut,
     BeatsEdit,
     BeatsOut,
+    ChordsOut,
     HealthOut,
     ImportIn,
     ImportOut,
@@ -48,7 +51,7 @@ from musicallab_engine.api.schemas import (
     TrackOut,
 )
 from musicallab_engine.ai_models import catalog
-from musicallab_engine.analysis import beats_job, grid
+from musicallab_engine.analysis import beats_job, chords_job, grid
 from musicallab_engine.ai_models.downloader import JOB_TYPE as DOWNLOAD_JOB_TYPE
 from musicallab_engine.ai_models.downloader import is_installed
 from musicallab_engine.audio import ffmpeg as ffmpeg_tools
@@ -419,16 +422,34 @@ def _spec_or_404(model_id: str) -> catalog.ModelSpec:
     return spec
 
 
+def _runtime_unavailable(spec: catalog.ModelSpec) -> str | None:
+    """Why the GPU pack cannot be used on this machine, or None."""
+    if spec.kind != "runtime":
+        return None
+    if not runtime_pack.packaged():
+        return "Este motor já usa o próprio PyTorch (ambiente de desenvolvimento)."
+    driver = runtime_pack.driver_cuda_version()
+    if driver is None:
+        return "Nenhum driver NVIDIA encontrado. Sem placa NVIDIA, o app usa o processador."
+    if driver < runtime_pack.MIN_DRIVER_CUDA:
+        return (f"O driver NVIDIA instalado suporta até CUDA {driver // 1000}.{driver % 1000 // 10}. "
+                "Atualize o driver para um com CUDA 13.0 ou mais.")
+    return None
+
+
 def _model_out(session: Session, settings: Settings, spec: catalog.ModelSpec) -> ModelOut:
     row = is_installed(session, spec)
     installed = row is not None and catalog.files_present(settings.models_dir, spec)
     job = _active_job(session, DOWNLOAD_JOB_TYPE, model_id=spec.id)
+    reason = _runtime_unavailable(spec)
+    active = runtime_pack.is_active(settings.data_dir, spec.version) if spec.kind == "runtime" else None
     return ModelOut(
         id=spec.id, family=spec.family, name=spec.name, description=spec.description,
         version=spec.version, license=spec.license, recommended=spec.recommended, kind=spec.kind,
         sources=list(spec.sources), size_bytes=spec.size_bytes, installed=installed,
         installed_at=row.installed_at if row is not None and installed else None,
         download_job=JobOut.model_validate(job) if job is not None else None,
+        available=reason is None, unavailable_reason=reason, active=active,
     )
 
 
@@ -446,6 +467,8 @@ def download_model(
     with factory() as session:
         if is_installed(session, spec) is not None and catalog.files_present(settings.models_dir, spec):
             raise HTTPException(status.HTTP_409_CONFLICT, "Modelo já instalado")
+        if (reason := _runtime_unavailable(spec)) is not None:
+            raise HTTPException(status.HTTP_409_CONFLICT, reason)
         if _active_job(session, DOWNLOAD_JOB_TYPE, model_id=spec.id) is not None:
             raise HTTPException(status.HTTP_409_CONFLICT, "Download já em andamento")
     job_id = manager.submit(DOWNLOAD_JOB_TYPE, {"model_id": spec.id})
@@ -460,7 +483,7 @@ def remove_model(model_id: str, request: Request, settings: SettingsDep) -> Resp
     with factory.begin() as session:
         if any(
             _active_job(session, job_type, model_id=spec.id) is not None
-            for job_type in (DOWNLOAD_JOB_TYPE, separation_job.JOB_TYPE, beats_job.JOB_TYPE)
+            for job_type in (DOWNLOAD_JOB_TYPE, separation_job.JOB_TYPE, beats_job.JOB_TYPE, chords_job.JOB_TYPE)
         ):
             raise HTTPException(status.HTTP_409_CONFLICT, "O modelo está em uso")
         for row in session.scalars(select(InstalledModel).where(InstalledModel.name == spec.id)):
@@ -476,6 +499,9 @@ def remove_model(model_id: str, request: Request, settings: SettingsDep) -> Resp
         path = catalog.file_path(settings.models_dir, spec, f)
         if path not in still_used:
             path.unlink(missing_ok=True)
+    if spec.kind == "runtime":
+        # In use by this engine: marked, and deleted at the next start (before torch loads).
+        runtime_pack.remove(settings.data_dir, spec.version)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -680,6 +706,62 @@ def reset_beats(analysis_id: str, session: SessionDep) -> BeatsOut:
     row.data_json = json.dumps(data)
     session.flush()
     return _beats_out(row)
+
+
+# -- chords, key and structure (Phase 06) ----------------------------------------------
+def _chords_out(row: Analysis) -> ChordsOut:
+    data = json.loads(row.data_json)
+    return ChordsOut(
+        id=row.id, project_id=row.project_id, track_id=row.track_id, model_id=data["model_id"],
+        device=data["device"], processing_s=data["processing_s"], chords=data["chords"], key=data["key"],
+        keys=data["keys"], sections=data["sections"], created_at=row.created_at,
+    )
+
+
+@router.get("/projects/{project_id}/chords", response_model=ChordsOut | None)
+def get_chords(project_id: str, session: SessionDep) -> ChordsOut | None:
+    """The newest chord analysis of the project, or null when it was never analysed."""
+    _get_project(session, project_id)
+    row = chords_job.latest(session, project_id)
+    return _chords_out(row) if row is not None else None
+
+
+@router.post("/projects/{project_id}/chords", response_model=AnalyzeChordsOut)
+def analyze_chords(
+    project_id: str,
+    body: AnalyzeChordsIn,
+    request: Request,
+    response: Response,
+    settings: SettingsDep,
+    manager: JobManagerDep,
+) -> AnalyzeChordsOut:
+    """202 with a job; 200 with the analysis when this song was already analysed with this model
+    (in this project, or in another one: then it is copied)."""
+    spec = _spec_or_404(body.model_id)
+    if spec.kind != "chords":
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"{spec.name} não é um modelo de acordes")
+    factory: sessionmaker[Session] = request.app.state.session_factory
+    with factory.begin() as session:
+        _get_project(session, project_id)
+        original = _original_track(session, project_id)
+        if original is None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Importe uma música antes de analisar")
+        if is_installed(session, spec) is None or not catalog.files_present(settings.models_dir, spec):
+            raise HTTPException(status.HTTP_409_CONFLICT, f"O modelo {spec.name} não está instalado")
+        key = chords_job.compute_cache_key(original, spec)
+        cached = chords_job.find_cached(session, key, project_id)
+        if cached is None and (other := chords_job.find_cached(session, key)) is not None:
+            cached = chords_job.copy_for_project(session, other, project_id, original.id)
+        if cached is not None:
+            response.status_code = status.HTTP_200_OK
+            return AnalyzeChordsOut(job=None, chords=_chords_out(cached))
+        if _active_job(session, chords_job.JOB_TYPE, project_id=project_id) is not None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Já existe uma análise de acordes em andamento neste projeto")
+    job_id = manager.submit(
+        chords_job.JOB_TYPE, {"project_id": project_id, "model_id": spec.id}, project_id=project_id
+    )
+    response.status_code = status.HTTP_202_ACCEPTED
+    return AnalyzeChordsOut(job=_job_out(factory, job_id), chords=None)
 
 
 # -- jobs ----------------------------------------------------------------------------

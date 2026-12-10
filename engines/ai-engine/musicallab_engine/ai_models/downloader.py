@@ -14,6 +14,7 @@ import hashlib
 import logging
 import os
 import shutil
+import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -24,6 +25,7 @@ from typing import Any, Protocol
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from musicallab_engine import runtime_pack
 from musicallab_engine.ai_models import catalog
 from musicallab_engine.config import Settings
 from musicallab_engine.db.models import InstalledModel, utcnow
@@ -67,8 +69,28 @@ class _AllowlistRedirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def tls_context() -> ssl.SSLContext:
+    """Certificate verification against the Windows root store plus the Mozilla bundle (certifi).
+
+    A fresh Windows downloads root certificates on demand, when CryptoAPI builds a chain; OpenSSL
+    never triggers that, so hosts whose root is not cached yet failed with CERTIFICATE_VERIFY_FAILED
+    (found in the Phase 07 test on a clean Windows). Verification stays on; only trust anchors are
+    added.
+    """
+    context = ssl.create_default_context()
+    try:
+        import certifi
+
+        context.load_verify_locations(certifi.where())
+    except (ImportError, OSError, ssl.SSLError):
+        logger.warning("certifi bundle unavailable: using the system root store only")
+    return context
+
+
 def default_fetch(allowed_hosts: frozenset[str]) -> Fetch:
-    opener = urllib.request.build_opener(_AllowlistRedirects(allowed_hosts))
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=tls_context()), _AllowlistRedirects(allowed_hosts)
+    )
 
     def fetch(url: str) -> _Response:
         _check_url(url, allowed_hosts)
@@ -112,10 +134,13 @@ def make_download_handler(
                     and catalog.file_path(settings.models_dir, spec, f).stat().st_size == f.size)
         ]
         needed = sum(f.size for f in todo)
+        disk_needed = needed
+        if spec.pipeline == "torch_cuda":
+            disk_needed += int(spec.size_bytes * 1.6)  # the unpacked pack, written before the wheels go
         free = shutil.disk_usage(target_dir).free
-        if free < needed + DISK_MARGIN_BYTES:
+        if free < disk_needed + DISK_MARGIN_BYTES:
             raise ModelDownloadError(
-                f"Espaço insuficiente: o modelo precisa de {needed / 2**20:.0f} MB livres "
+                f"Espaço insuficiente: o modelo precisa de {disk_needed / 2**20:.0f} MB livres "
                 f"(há {free / 2**20:.0f} MB)"
             )
 
@@ -169,7 +194,15 @@ def make_download_handler(
             done += f.size
 
         ctx.report(0.98, "Verificando modelo")
-        catalog.verify_files(settings.models_dir, spec)
+        wheels = catalog.verify_files(settings.models_dir, spec)
+        if spec.pipeline == "torch_cuda":
+            ctx.report(0.98, "Instalando a aceleração GPU")
+            runtime_pack.install(
+                settings.data_dir, spec.version, spec.combined_sha256, wheels,
+                lambda frac: ctx.report(round(0.98 + 0.019 * frac, 4), "Instalando a aceleração GPU"),
+            )
+            for wheel in wheels:
+                wheel.unlink(missing_ok=True)
         with session_factory.begin() as session:
             row = is_installed(session, spec)
             if row is None:

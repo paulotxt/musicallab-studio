@@ -23,6 +23,10 @@ describe("studio shortcuts", () => {
     expect(actionForKey(key("m"))).toEqual({ type: "marker" });
     expect(actionForKey(key("+"))).toEqual({ type: "zoom", delta: 1 });
     expect(actionForKey(key("Escape"))).toEqual({ type: "clearSelection" });
+    expect(actionForKey(key(","))).toEqual({ type: "chord", direction: -1 });
+    expect(actionForKey(key("."))).toEqual({ type: "chord", direction: 1 });
+    expect(actionForKey(key("<"))).toEqual({ type: "section", direction: -1 });
+    expect(actionForKey(key(">"))).toEqual({ type: "section", direction: 1 });
   });
 
   it("leaves modified keys to the system", () => {

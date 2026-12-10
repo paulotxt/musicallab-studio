@@ -16,7 +16,8 @@ from websockets.sync.client import connect
 
 PORT = 9333
 REPO = Path(__file__).resolve().parents[2]
-FFMPEG = REPO / "engines" / "ai-engine" / "vendor" / "ffmpeg" / "ffmpeg.exe"
+# Same FFmpeg as the engine under test: MLAB_FFMPEG_DIR (e.g. the LGPL build) or the dev build.
+FFMPEG = Path(__import__("os").environ.get("MLAB_FFMPEG_DIR") or REPO / "engines" / "ai-engine" / "vendor" / "ffmpeg") / "ffmpeg.exe"
 ROFORMER_SHA = "87201f4d31afb5bc79993230fc49446918425574db48c01c405e44f365c7559e"
 ROFORMER_SIZE = 913106900
 ap = argparse.ArgumentParser()

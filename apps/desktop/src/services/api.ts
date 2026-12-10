@@ -1,9 +1,11 @@
 import type {
   AiModel,
   AnalyzeBeatsResult,
+  AnalyzeChordsResult,
   AudioFormat,
   Beats,
   BeatsEdit,
+  ChordAnalysis,
   HardwareReport,
   Health,
   ImportResult,
@@ -81,6 +83,9 @@ export const api = {
   editBeats: (analysisId: string, edit: BeatsEdit) =>
     call<Beats>("PUT", `/analyses/${encodeURIComponent(analysisId)}/beats`, edit),
   resetBeats: (analysisId: string) => call<Beats>("POST", `/analyses/${encodeURIComponent(analysisId)}/beats/reset`),
+  getChords: (projectId: string) => call<ChordAnalysis | null>("GET", `/projects/${encodeURIComponent(projectId)}/chords`),
+  analyzeChords: (projectId: string, modelId: string) =>
+    call<AnalyzeChordsResult>("POST", `/projects/${encodeURIComponent(projectId)}/chords`, { model_id: modelId }),
 
   listJobs: () => call<Job[]>("GET", "/jobs"),
   getJob: (id: string) => call<Job>("GET", `/jobs/${encodeURIComponent(id)}`),

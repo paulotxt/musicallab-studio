@@ -130,7 +130,10 @@ Recuperação: na inicialização, jobs em `preparing`/`processing` passam a `fa
 
 Índices: `ix_analyses_project_type (project_id, analysis_type)`.
 
+Na F06 (ADR-020), a análise `chords` grava num só `data_json` os acordes, a tonalidade, as regiões de tom e as seções (formato em API_CONTRACTS, `ChordAnalysis`); `confidence` = confiança do tom; `engine_version` = `lv_chordia-<versão>`. Não há linhas `key` nem `structure` separadas.
+
 ### chords
+Criada na F01 e **não usada**: a F06 guarda os acordes no `data_json` da análise, que é lido inteiro pela UI. Fica para uma busca por acorde entre músicas, se um dia for pedida.
 | Coluna | Tipo |
 |---|---|
 | id | TEXT PK |

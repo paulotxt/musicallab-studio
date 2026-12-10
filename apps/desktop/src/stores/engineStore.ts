@@ -42,8 +42,14 @@ export const useEngineStore = create<EngineState>((set) => ({
   restart: async () => {
     set({ restarting: true });
     try {
-      const status = await getTransport().restart();
+      // Resolves once the new engine is ready (or failed), so callers can reload what it serves.
+      let status = await getTransport().restart();
       set({ status });
+      for (let i = 0; i < 240 && status.state === "starting"; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        status = await getTransport().status();
+        set({ status });
+      }
     } catch (error) {
       set({ healthError: errorMessage(error) });
     } finally {

@@ -20,8 +20,14 @@ _CHUNK = 1024 * 1024
 # "demucs": one Demucs model or bag. "vocals_refined" (ADR-017): files[0] is the Mel-Band RoFormer
 # vocal model, files[1] the HT Demucs model applied to the instrumental (mix minus vocals).
 # "beat_this" (F05, ADR-018): beat/downbeat tracker; a "beats" model, not a separation model.
-PIPELINES = ("demucs", "vocals_refined", "beat_this")
-KIND_OF_PIPELINE = {"demucs": "separation", "vocals_refined": "separation", "beat_this": "beats"}
+# "lv_chordia" (F06, ADR-020): chord recognition, five ensemble members (files[0..4]).
+# "torch_cuda" (F07, ADR-021): the GPU pack, CUDA wheels of torch (files[0]) and torchaudio
+# (files[1]); installed by unpacking them into <data_dir>/runtime (see runtime_pack).
+PIPELINES = ("demucs", "vocals_refined", "beat_this", "lv_chordia", "torch_cuda")
+KIND_OF_PIPELINE = {
+    "demucs": "separation", "vocals_refined": "separation", "beat_this": "beats", "lv_chordia": "chords",
+    "torch_cuda": "runtime",
+}
 VOCALS_REFINED_SOURCES = ("drums", "bass", "other", "vocals")
 
 
@@ -95,6 +101,12 @@ def _parse(data: dict) -> Manifest:  # type: ignore[type-arg]
         )
         if pipeline == "beat_this" and (len(files) != 1 or spec.sources):
             raise ValueError(f"invalid beat_this model {spec.id}")
+        if pipeline == "lv_chordia" and (len(files) != 5 or spec.sources):
+            raise ValueError(f"invalid lv_chordia model {spec.id}")
+        if pipeline == "torch_cuda" and (
+            len(files) != 2 or spec.sources or not all(f.name.endswith(".whl") for f in files)
+        ):
+            raise ValueError(f"invalid torch_cuda pack {spec.id}")
         if pipeline == "vocals_refined" and (len(files) != 2 or spec.sources != VOCALS_REFINED_SOURCES):
             raise ValueError(f"invalid vocals_refined model {spec.id}")
         if weights is not None and (
@@ -149,6 +161,11 @@ def sha256_file(path: Path, on_bytes=None) -> str:  # type: ignore[no-untyped-de
 
 
 def files_present(models_dir: Path, spec: ModelSpec) -> bool:
+    if spec.pipeline == "torch_cuda":
+        # The wheels are deleted once unpacked: the pack folder is what is installed.
+        from musicallab_engine import runtime_pack
+
+        return runtime_pack.installed(models_dir.parent, spec.version, spec.combined_sha256)
     for f in spec.files:
         path = file_path(models_dir, spec, f)
         if not path.is_file() or path.stat().st_size != f.size:

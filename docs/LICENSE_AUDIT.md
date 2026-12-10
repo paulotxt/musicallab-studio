@@ -7,7 +7,9 @@ Objetivo: permitir distribuição comercial de código fechado. Cada dependênci
 - **BLOQUEADA** — incompatível com distribuição fechada sem licença comercial.
 - **VERIFICAR** — licença precisa de confirmação na fonte antes de integrar.
 
-Esta auditoria é técnica, não jurídica. Antes da Fase 07 ela deve ser revisada por quem responde legalmente pelo produto.
+Esta auditoria é técnica, não jurídica. Antes de distribuir o instalador ela deve ser revisada por quem responde legalmente pelo produto.
+
+**Fechamento da F07 (2026-12-09):** o instalador leva só componentes OK ou OK com ressalva, mais a Intel OpenMP (VERIFICAR). Pesos de IA e o pacote GPU não vão no instalador: o usuário baixa de cada servidor oficial, com hash fixado. Pendências para distribuição pública: Intel OpenMP; licença dos pesos marcados VERIFICAR (HT Demucs, Mel-Band RoFormer, lv-chordia); assinatura de código.
 
 ## Desktop e UI
 
@@ -30,17 +32,22 @@ Esta auditoria é técnica, não jurídica. Antes da Fase 07 ela deve ser revisa
 |---|---|---|
 | FastAPI, Pydantic, Uvicorn, SQLAlchemy, Alembic | MIT / BSD | OK |
 | psutil | BSD-3-Clause | OK |
-| PyTorch | BSD-3-Clause | OK (as bibliotecas CUDA redistribuídas seguem a EULA da NVIDIA — VERIFICAR termos de redistribuição na F07) |
+| PyTorch 2.14.1+cpu / torchaudio 2.11.0+cpu (no instalador) | BSD-3-Clause (com componentes Apache-2.0, MIT, BSL-1.0; textos em `torch-*.dist-info/licenses`) | OK |
+| Intel OpenMP (`torch/lib/libiomp5md.dll`, dentro do wheel CPU oficial do PyTorch) | Proprietária: "Intel End User License Agreement for Developer Tools" (PyPI `intel-openmp`) | **VERIFICAR** — redistribuído sem alteração, como o próprio PyTorch faz; confirmar no texto da EULA que a DLL está entre os redistribuíveis |
+| PyTorch CUDA 2.14.1+cu130 (pacote GPU) | BSD-3 + bibliotecas NVIDIA sob a EULA do CUDA | OK — **não redistribuído**: o usuário baixa os wheels oficiais de download.pytorch.org pelo app (ADR-021); a EULA não se aplica ao app |
 | NumPy, SciPy | BSD-3-Clause | OK |
 | librosa | ISC | OK |
-| PyInstaller | GPL-2.0 com exceção de bootloader | OK para empacotar código fechado |
+| Runtime do Visual C++ 14.44 (`msvcp140*.dll`, `vcruntime140*.dll`, `concrt140.dll`, `vccorlib140.dll`, `vcomp140.dll` em `engine/python/`) | Microsoft, "Distributable Code" da licença do Visual Studio 2022 | OK, com ressalva — cópia *app-local* decidida pelo usuário em 2026-12-09; vale enquanto a licença do VS Build Tools cobrir a organização |
+| CPython 3.12.10 embeddable (python.org) | PSF-2.0 (inclui OpenSSL Apache-2.0, libffi MIT, SQLite domínio público, bzip2, xz, zlib) | OK — texto em `engine/python/LICENSE.txt` |
+| Demais pacotes do motor (74 distribuições no total) | MIT, BSD, Apache-2.0, ISC, PSF, MPL-2.0 (certifi, tqdm: sem alteração), Unlicense, MIT-0 | OK — lista e textos completos em `engine/THIRD_PARTY_NOTICES.txt`, gerado pelo build |
+| PyInstaller | GPL-2.0 com exceção de bootloader | Não usado (substituído pelo Python embutido, ADR-021) |
 
 ## Áudio
 
 | Componente | Licença | Status | Observação |
 |---|---|---|---|
 | FFmpeg 8.0.1 do `static_ffmpeg` (gyan.dev essentials) | **GPL-3.0** (`--enable-gpl --enable-version3`, x264, x265, librubberband) | **DEV** | Não pode ir no instalador de um produto fechado. Copiado para `engines/ai-engine/vendor/ffmpeg/` (fora do git) por `infrastructure/scripts/setup-ffmpeg-dev.ps1` |
-| FFmpeg build LGPL (sem `--enable-gpl`/`--enable-nonfree`) | LGPL-2.1+ | OK | Necessário para distribuição; executado como processo separado |
+| FFmpeg n8.1.4 LGPL shared (FFmpeg-Builds `autobuild-2026-12-09-12-43`, SHA-256 fixado) | **LGPL-3.0+** (`--enable-version3`, sem `--enable-gpl`/`--enable-nonfree`) | OK | No instalador (`engine/ffmpeg/`): DLLs dinâmicas, processo separado, LICENSE e BUILD (URL, hash, fonte) junto. `infrastructure/scripts/setup-ffmpeg-lgpl.ps1` |
 | LAME (encoder MP3) | LGPL-2.0 | OK | Dentro do build LGPL do FFmpeg |
 | Rubber Band Library | GPL-2.0+ ou licença comercial | **BLOQUEADA** | Só com compra da licença comercial |
 | SoundTouch | LGPL-2.1 | OK | Alternativa de qualidade inferior |
@@ -69,10 +76,17 @@ Esta auditoria é técnica, não jurídica. Antes da Fase 07 ela deve ser revisa
 | Chordino / NNLS Chroma | GPL | **BLOQUEADA** | |
 | beat_this 1.1.0 (CPJKU, código) | MIT | OK | Só `beat_this.model` e o pré-processamento; `beat_this.inference` não é importado (o FFmpeg reamostra, sem soxr) |
 | Pesos Beat This! `final0` | MIT (declarada no repositório CPJKU/beat_this para código e pesos) | OK, com ressalva | Baixados pelo usuário do servidor da JKU, SHA-256 fixado, não redistribuídos. Parte das músicas de treino tem copyright: rever antes da F07 |
+| lv-chordia (código, openmirlab/lv-chordia; Music X Lab) | MIT | OK | Só o núcleo de inferência copiado em `analysis/lv_chordia/` com o LICENSE; o pacote e o framework `mir` não são usados (ADR-020) |
+| Pesos lv-chordia (5 `.sdict`, ISMIR 2019) | sem licença própria; estão no mesmo repositório MIT. Dados de treino não citados no repositório | **VERIFICAR** (aprovado pelo usuário em 2026-12-09 para uso local) | Baixados pelo usuário do GitHub com commit e SHA-256 fixados, não redistribuídos. Antes da F07: confirmar com os autores |
+| librosa 0.11.0 | ISC | OK | CQT híbrida e utilitários de segmentação; `librosa.load` e os dados de exemplo (pooch) não são usados |
+| scipy 1.18.1 / scikit-learn 1.9.1 / numba 0.68.1 / llvmlite 0.50.0 | BSD-3 / BSD-3 / BSD-2 / BSD-2 (llvmlite inclui LLVM, Apache-2.0 com exceção LLVM) | OK | Dependências do librosa |
+| soundfile 0.14.0 (libsndfile) / soxr 1.2.0 (libsoxr) | BSD-3 (wrapper) + LGPL-2.1 (bibliotecas nativas) | OK, com ressalva | Importadas pelo librosa e não usadas no processamento (áudio pelo FFmpeg). No instalador sem alteração, como módulos substituíveis (`libsndfile_x64.dll`, `soxr_ext.pyd`), com licença e link da fonte em `THIRD_PARTY_NOTICES.txt` |
+| audioread 3.1.0 / pooch 1.9.0 / lazy-loader / msgpack / joblib / threadpoolctl / decorator / narwhals | MIT / BSD-3 / BSD-3 / Apache-2.0 / BSD-3 / BSD-3 / BSD-2 / MIT | OK | Dependências do librosa e do scikit-learn |
+| requests / urllib3 / charset-normalizer / platformdirs / cffi / pycparser | Apache-2.0 / MIT / MIT / MIT / MIT / BSD-3 | OK | Dependências do pooch e do soundfile; nada faz download (o downloader do motor usa urllib) |
 
 ## Decisões pendentes (registradas, não tomadas)
 
-1. **FFmpeg de distribuição:** produzir ou obter um build LGPL para Windows x64 (F07).
+1. **FFmpeg de distribuição:** decidido na F07 (build LGPL shared do FFmpeg-Builds, ADR-021).
 2. **Time-stretch de exportação:** Signalsmith Stretch (MIT, já usado em tempo real na F05) versus licença comercial do Rubber Band.
-3. **Acordes:** implementação própria (chroma + HMM/Viterbi sobre librosa) versus modelo treinado com licença comercial.
+3. **Acordes:** decidido na F06 (lv-chordia, ADR-020). Falta confirmar a licença dos pesos antes da F07.
 4. **Pesos de separação:** publicar só modelos com licença verificada; manter manifesto com URL, hash SHA-256 e licença de cada peso.

@@ -102,6 +102,31 @@ Progresso real de `download_model`: bytes baixados / total (até 97 %), depois "
 
 `POST /separations` passou a recusar com `400` um modelo que não é de separação. `DELETE /models/{id}` também recusa (`409`) enquanto há job de batidas ativo.
 
+## Rotas — Acordes, tonalidade e estrutura (Fase 06, ADR-020)
+
+| Método | Caminho | Corpo | Resposta |
+|---|---|---|---|
+| GET | `/projects/{id}/chords` | — | `200 ChordAnalysis` ou `200 null` (ainda não analisado); `404` projeto |
+| POST | `/projects/{id}/chords` | `{model_id}` (`^[a-z0-9_]{1,64}$`) | `202 {job, chords: null}` análise iniciada (job `analyze_chords`, fila de GPU); `200 {job: null, chords}` já analisado (cache do projeto ou cópia de outro projeto com o mesmo original, `device = "cache"`). `400` modelo que não é de acordes; `404` modelo desconhecido; `409` projeto sem original, modelo não instalado ou análise já em andamento |
+
+`DELETE /models/{id}` também recusa (`409`) enquanto há job de acordes ativo. A exportação da cifra não passa pelo motor: o WebView monta o texto e o comando Tauri `save_text_file(suggestedName, contents)` abre o diálogo nativo Salvar e grava (`.txt`, UTF-8 com BOM, até 2 MB); devolve o caminho escolhido ou `null` se o usuário cancelar.
+
+### Fase 07 — pacote de aceleração GPU
+`AiModel.kind` ganhou `"runtime"` (item `torch_cuda`) e três campos: `available` (bool; falso sem driver NVIDIA com CUDA ≥ 13.0 ou no motor de desenvolvimento), `unavailable_reason` (texto para a UI ou `null`) e `active` (`true`/`false` só para `runtime`: o motor em execução importou o torch do pacote; `null` nos demais). `POST /models/torch_cuda/download` devolve `409` com o motivo quando `available` é falso; o job extrai os wheels verificados para `<data_dir>/runtime/torch_cuda-<versão>/` e apaga os wheels. `DELETE /models/torch_cuda` apaga a pasta, ou a marca para apagar na próxima partida se estiver em uso. O motor empacotado recebe do Rust `MLAB_ENGINE_PACKAGED=1` e `MLAB_FFMPEG_DIR`.
+
+### ChordAnalysis
+```json
+{"id": "uuid", "project_id": "uuid", "track_id": "uuid|null", "model_id": "lv_chordia",
+ "device": "cuda|cpu|cache", "processing_s": 4.1,
+ "chords": [{"start": 9.079, "end": 12.794, "label": "C:maj", "confidence": 0.94}],
+ "key": {"key": "C:maj", "tonic": "C", "pc": 0, "mode": "major", "score": 0.93, "confidence": 0.72,
+         "candidates": [{"key": "C:maj", "score": 0.93}]},
+ "keys": [{"start": 0.0, "end": 134.467, "key": "C:maj", "tonic": "C", "pc": 0, "mode": "major", "confidence": 0.72}],
+ "sections": [{"start": 9.079, "end": 40.612, "label": "B"}],
+ "created_at": "iso"}
+```
+Rótulos de acorde no formato Harte (`N` = sem acorde; `G:maj/3` = G com o baixo na terça). `key` é `null` sem acordes. `keys` tem mais de uma região quando a música modula. Letras de seção iguais = mesmo material harmônico. `AiModel.kind` ganhou `"chords"`.
+
 ## Rotas — Decodificação sob demanda (ADR-019)
 
 | Método | Caminho | Corpo | Resposta |

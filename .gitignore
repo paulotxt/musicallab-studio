@@ -24,5 +24,9 @@ Thumbs.db
 .vscode/
 .idea/
 
-# Dev-only third-party binaries (FFmpeg GPL build, see docs/LICENSE_AUDIT.md)
+# Third-party binaries: dev FFmpeg (GPL, never shipped) and the pinned LGPL build (see docs/LICENSE_AUDIT.md)
 engines/ai-engine/vendor/
+
+# Release builds (engine runtime, downloads cache): build/engine is produced by
+# infrastructure/scripts/build_engine_runtime.py
+build/

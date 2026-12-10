@@ -33,7 +33,7 @@ Detalhes em `ARCHITECTURE.md`.
 | 04 Mixer | Canais com volume, mute, solo, pan, master, medidores | Usuário controla instrumentos independentemente durante a reprodução |
 | 05 Ferramentas | Time-stretch, pitch-shift, BPM, beat tracking, metrônomo, count-in | Ferramentas produzem resultado real junto com a reprodução |
 | 06 Inteligência musical | Acordes, tonalidade, transposição harmônica, estrutura | Informação musical sincronizada com o áudio |
-| 07 Distribuição | Sidecar PyInstaller, instalador, download/verificação de modelos, auditoria de licenças | Funciona num Windows limpo, sem ambiente de desenvolvimento |
+| 07 Distribuição | Python embutido + torch CPU (pacote GPU baixado), FFmpeg LGPL, instalador NSIS, download/verificação de modelos, auditoria de licenças (ADR-021) | Funciona num Windows limpo, sem ambiente de desenvolvimento |
 
 Cronograma e tarefas detalhadas em `DEVELOPMENT_ROADMAP.md`.
 

@@ -37,10 +37,12 @@ Versões registradas na máquina de desenvolvimento em 2026-12-04. As versões e
 | Sistema | psutil (CPU, RAM, disco, PID pai) |
 | IA | PyTorch 2.14.1+cu130, **validado** em 2026-12-04: `cuda_available` e `cuda_functional` verdadeiros na RTX 4060. Demucs 4.0.1 (F03), instalado com `--no-deps` (ver `requirements.lock`) |
 | Atenção | torchaudio 2.11.0 não acompanha o torch 2.14.1. O caminho de separação o importa (via openunmix/Demucs) e funcionou na GPU e na CPU nos testes da F03, mas não chama operações do torchaudio diretamente. Reavaliar ao atualizar o torch |
-| Análise | NumPy, SciPy; beat-this 1.1.0 para batidas (F05); librosa [F06] |
+| Análise | NumPy, SciPy; beat-this 1.1.0 para batidas (F05); librosa 0.11.0 (CQT, F06), scikit-learn (agrupamento das seções, F06); núcleo de inferência do lv-chordia copiado (acordes, F06) |
 | Áudio offline | FFmpeg via subprocesso com argumentos fixos [F02] |
 | Testes | pytest + httpx |
-| Empacotamento | PyInstaller (sidecar) [F07] |
+| Empacotamento | CPython 3.12.10 *embeddable* + `site-packages` próprio + torch CPU (ADR-021), gerado por `infrastructure/scripts/build_engine_runtime.py` e levado como recurso do Tauri; instalador NSIS (por usuário, LZMA). PyInstaller não é usado |
+| Aceleração GPU | torch 2.14.1+cu130 baixado pelo app como pacote (`torch_cuda`), não vai no instalador (ADR-021) |
+| FFmpeg de distribuição | n8.1.4 LGPL shared (FFmpeg-Builds), `infrastructure/scripts/setup-ffmpeg-lgpl.ps1` |
 
 ## Por que não Redis/Celery
 Um app desktop de usuário único não precisa de broker externo. A fila em SQLite com workers em processo é mais simples, não exige serviço extra e sobrevive a reinícios (ADR-006).

@@ -1,6 +1,6 @@
 {
   "manifest_version": 1,
-  "allowed_hosts": ["dl.fbaipublicfiles.com", "huggingface.co", ".hf.co", "cloud.cp.jku.at"],
+  "allowed_hosts": ["dl.fbaipublicfiles.com", "huggingface.co", ".hf.co", "cloud.cp.jku.at", "raw.githubusercontent.com", "download.pytorch.org"],
   "models": [
     {
       "id": "htdemucs",
@@ -125,6 +125,76 @@
           "url": "https://cloud.cp.jku.at/public.php/dav/files/7ik4RrBKTS273gp/final0.ckpt",
           "size": 81058141,
           "sha256": "8c328b45f59d8dd3dff219253ff6a8d6482be57d0133a29140e2febbf8eb8331"
+        }
+      ],
+      "weights": null
+    },
+    {
+      "id": "lv_chordia",
+      "family": "chords",
+      "pipeline": "lv_chordia",
+      "name": "lv-chordia (acordes)",
+      "description": "Reconhece os acordes com tempo e confiança (vocabulário amplo: tríades, sétimas, nonas, inversões); a tonalidade e as seções saem da análise. Pequeno (29 MB).",
+      "version": "1.0-91f77c5",
+      "license": "MIT (código, openmirlab/lv-chordia; Music X Lab); os pesos estão no mesmo repositório sem licença própria",
+      "recommended": true,
+      "sources": [],
+      "files": [
+        {
+          "name": "lv_chordia_s0.sdict",
+          "url": "https://raw.githubusercontent.com/openmirlab/lv-chordia/91f77c5f829cf5839b7a28af84728153eebd7a53/weights/joint_chord_net_ismir_naive_v1.0_reweight%280.0%2C10.0%29_s0.best.sdict",
+          "size": 5746183,
+          "sha256": "921b42d5d1cf9ce1c0c0e45a74d409b8066e0acec46058ef74e24ee0fb540761"
+        },
+        {
+          "name": "lv_chordia_s1.sdict",
+          "url": "https://raw.githubusercontent.com/openmirlab/lv-chordia/91f77c5f829cf5839b7a28af84728153eebd7a53/weights/joint_chord_net_ismir_naive_v1.0_reweight%280.0%2C10.0%29_s1.best.sdict",
+          "size": 5746175,
+          "sha256": "bcb75859e0efa256696cf5da396b320093317b9b1d9560c304f46c25fe1f8b17"
+        },
+        {
+          "name": "lv_chordia_s2.sdict",
+          "url": "https://raw.githubusercontent.com/openmirlab/lv-chordia/91f77c5f829cf5839b7a28af84728153eebd7a53/weights/joint_chord_net_ismir_naive_v1.0_reweight%280.0%2C10.0%29_s2.best.sdict",
+          "size": 5746179,
+          "sha256": "acddf85c3fff29954c4877021177d72e2cba9f729ce80c1010f054c477bf3f61"
+        },
+        {
+          "name": "lv_chordia_s3.sdict",
+          "url": "https://raw.githubusercontent.com/openmirlab/lv-chordia/91f77c5f829cf5839b7a28af84728153eebd7a53/weights/joint_chord_net_ismir_naive_v1.0_reweight%280.0%2C10.0%29_s3.best.sdict",
+          "size": 5746175,
+          "sha256": "65d81a3ab73435aaaade586981b4cabdf57b8953d76052703e6968c32ef8421c"
+        },
+        {
+          "name": "lv_chordia_s4.sdict",
+          "url": "https://raw.githubusercontent.com/openmirlab/lv-chordia/91f77c5f829cf5839b7a28af84728153eebd7a53/weights/joint_chord_net_ismir_naive_v1.0_reweight%280.0%2C10.0%29_s4.best.sdict",
+          "size": 5746227,
+          "sha256": "5ff6b0ec85640e17a09a9b3de68c93fdd45adc24488e8fa9be5715c28d561122"
+        }
+      ],
+      "weights": null
+    },
+    {
+      "id": "torch_cuda",
+      "family": "runtime",
+      "pipeline": "torch_cuda",
+      "name": "Aceleração GPU (NVIDIA CUDA)",
+      "description": "PyTorch para placas NVIDIA: separação, batidas e acordes várias vezes mais rápidos. Baixado do PyTorch (download.pytorch.org). Precisa de driver NVIDIA com suporte a CUDA 13.0. Ocupa cerca de 3 GB depois de instalado; vale depois de reiniciar o motor.",
+      "version": "2.14.1-cu130",
+      "license": "BSD-3-Clause (PyTorch); inclui bibliotecas CUDA e cuDNN distribuídas pelo PyTorch sob as licenças da NVIDIA",
+      "recommended": false,
+      "sources": [],
+      "files": [
+        {
+          "name": "torch-2.14.1+cu130-cp312-cp312-win_amd64.whl",
+          "url": "https://download.pytorch.org/whl/cu130/torch-2.14.1%2Bcu130-cp312-cp312-win_amd64.whl",
+          "size": 1990608063,
+          "sha256": "0a09031e93632d14ef49553acd6211ece3ae9cdc0969a369b8c24e3cc4d15be9"
+        },
+        {
+          "name": "torchaudio-2.11.0+cu130-cp312-cp312-win_amd64.whl",
+          "url": "https://download.pytorch.org/whl/cu130/torchaudio-2.11.0%2Bcu130-cp312-cp312-win_amd64.whl",
+          "size": 1722734,
+          "sha256": "f74949f9ace1e4a6cf9468bdb3211b9cfa0af6ea348125471ac71c8621d6c77d"
         }
       ],
       "weights": null

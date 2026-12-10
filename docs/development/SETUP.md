@@ -57,6 +57,30 @@ npm run dev
 
 O Tauri abre a janela, inicia o motor Python do venv por caminho absoluto e conecta pela porta informada no handshake.
 
+## Gerar o instalador (Fase 07)
+
+Três passos, nesta ordem. Os downloads ficam em cache (`build/_downloads`, `vendor/_download-ffmpeg-lgpl`) e são conferidos por tamanho e SHA-256.
+
+1. FFmpeg LGPL de distribuição (copia para `engines\ai-engine\vendor\ffmpeg-lgpl\`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File infrastructure\scripts\setup-ffmpeg-lgpl.ps1
+```
+
+2. Runtime do motor em `build\engine\` (Python embutido, runtime do Visual C++ copiado da pasta de redistribuíveis do VS 2022 Build Tools, `site-packages` do venv com torch CPU, FFmpeg LGPL, `THIRD_PARTY_NOTICES.txt`; termina com um teste de fumaça):
+
+```powershell
+engines\ai-engine\.venv\Scripts\python.exe infrastructure\scripts\build_engine_runtime.py
+```
+
+3. Instalador NSIS (o Tauri leva `build\engine\` como recurso `engine\`):
+
+```powershell
+cd apps\desktop; npm run tauri:build
+```
+
+O instalador sai em `apps\desktop\src-tauri\target\release\bundle\nsis\`. Para testar o motor empacotado sem instalar, rode o app de desenvolvimento com `$env:MLAB_ENGINE_DIR="D:\dev\musicallab-studio\build\engine"`.
+
 ## Dados e logs
 
 `%LOCALAPPDATA%\com.musicallab.studio\` contém `db\musicallab.sqlite3`, `logs\engine.log`, `logs\app.log`, `projects\` (cópias das músicas, picos e cópias de reprodução) e `EBWebView\` (cache do WebView2).

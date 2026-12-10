@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-export type ScreenId = "dashboard" | "studio" | "separation" | "analysis" | "settings";
+export type ScreenId = "dashboard" | "studio" | "separation" | "settings";
 
 interface NavState {
   screen: ScreenId;

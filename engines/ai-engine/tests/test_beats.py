@@ -91,7 +91,7 @@ def test_manifest_beat_this_entry() -> None:
     assert f.url == "https://cloud.cp.jku.at/public.php/dav/files/7ik4RrBKTS273gp/final0.ckpt"
     assert (f.size, f.sha256) == (81058141, "8c328b45f59d8dd3dff219253ff6a8d6482be57d0133a29140e2febbf8eb8331")
     assert catalog.host_allowed("cloud.cp.jku.at", catalog.manifest().allowed_hosts)
-    assert {s.kind for s in catalog.manifest().models.values()} == {"separation", "beats"}
+    assert {s.kind for s in catalog.manifest().models.values()} == {"separation", "beats", "chords", "runtime"}
 
 
 # -- job and routes with a fake model ------------------------------------------------------------

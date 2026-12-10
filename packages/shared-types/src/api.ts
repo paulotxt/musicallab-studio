@@ -100,14 +100,22 @@ export interface AiModel {
   version: string;
   license: string;
   recommended: boolean;
-  /** Which screen uses it (Phase 05): stem separation or beat/tempo detection. */
-  kind: "separation" | "beats";
+  /**
+   * Which screen uses it: stem separation, beat/tempo detection (Phase 05), chords (Phase 06) or
+   * "runtime": the GPU pack (Phase 07), the CUDA build of PyTorch used by every analysis.
+   */
+  kind: "separation" | "beats" | "chords" | "runtime";
   sources: string[];
   size_bytes: number;
   installed: boolean;
   installed_at: IsoDateTime | null;
   /** Active download job, if any. */
   download_job: Job | null;
+  /** False when this machine cannot use it (GPU pack without a suitable NVIDIA driver). */
+  available: boolean;
+  unavailable_reason: string | null;
+  /** GPU pack only: the running engine uses it (false = installed, restart the engine). */
+  active: boolean | null;
 }
 
 export interface Separation {
@@ -165,6 +173,69 @@ export interface BeatsEdit {
   beats: number[];
   downbeats: number[];
   beats_per_bar?: number;
+}
+
+/** One chord of the song (Phase 06, ADR-020). Harte label: "C:maj", "A:min7", "G:maj/3", "N" (no chord). */
+export interface ChordSegment {
+  start: number;
+  end: number;
+  label: string;
+  /** Mean posterior of the label over its frames (0–1). */
+  confidence: number;
+}
+
+export interface MusicalKey {
+  /** "C:maj" | "A:min" … */
+  key: string;
+  tonic: string;
+  /** Pitch class of the tonic, C = 0. */
+  pc: number;
+  mode: "major" | "minor";
+  score: number;
+  /** How clearly it beats the runner-up (0–1). */
+  confidence: number;
+  candidates: { key: string; score: number }[];
+}
+
+export interface KeyRegion {
+  start: number;
+  end: number;
+  key: string;
+  tonic: string;
+  pc: number;
+  mode: "major" | "minor";
+  confidence: number;
+}
+
+/** A part of the song; equal letters sound alike (no "verse"/"chorus" names). */
+export interface Section {
+  start: number;
+  end: number;
+  label: string;
+}
+
+/** Chords, key and structure of a project's song (Phase 06). Times in seconds of the original. */
+export interface ChordAnalysis {
+  id: string;
+  project_id: string;
+  track_id: string | null;
+  model_id: string;
+  /** "cuda" | "cpu" | "cache" (copied from an identical analysis in another project). */
+  device: string;
+  processing_s: number;
+  chords: ChordSegment[];
+  /** The key the song spends most time in; null without chords. */
+  key: MusicalKey | null;
+  /** Key regions (more than one when the song modulates). */
+  keys: KeyRegion[];
+  sections: Section[];
+  created_at: IsoDateTime;
+}
+
+/** Either a job was started, or the song was already analysed (no job). */
+export interface AnalyzeChordsResult {
+  job: Job | null;
+  chords: ChordAnalysis | null;
 }
 
 export type JobStatus = "pending" | "preparing" | "processing" | "completed" | "failed" | "cancelled";

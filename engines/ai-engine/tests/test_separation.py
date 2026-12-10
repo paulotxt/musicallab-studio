@@ -36,11 +36,11 @@ SOURCES = ("drums", "bass", "other", "vocals")
 # -- manifest ------------------------------------------------------------------------------
 def test_manifest_pins_every_file() -> None:
     m = catalog.manifest()
-    assert set(m.models) == {"htdemucs", "htdemucs_ft", "htdemucs_6s", "vocals_refined", "beat_this_final0"}
+    assert set(m.models) == {"htdemucs", "htdemucs_ft", "htdemucs_6s", "vocals_refined", "beat_this_final0", "lv_chordia", "torch_cuda"}
     for spec in m.models.values():
         assert spec.files
         for f in spec.files:
-            if f.name in {"MelBandRoformer.ckpt", "final0.ckpt"}:  # see test_roformer.py, test_beats.py
+            if f.name in {"MelBandRoformer.ckpt", "final0.ckpt"} or spec.id in {"lv_chordia", "torch_cuda"}:  # see test_roformer.py, test_beats.py, test_chords.py, test_runtime_pack.py
                 continue
             assert f.url.startswith("https://dl.fbaipublicfiles.com/")
             assert f.url.endswith("/" + f.name)

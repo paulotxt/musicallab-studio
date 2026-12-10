@@ -14,7 +14,8 @@ from websockets.sync.client import connect
 
 PORT = 9333
 REPO = Path(__file__).resolve().parents[2]
-FFMPEG = REPO / "engines" / "ai-engine" / "vendor" / "ffmpeg" / "ffmpeg.exe"
+# Same FFmpeg as the engine under test: MLAB_FFMPEG_DIR (e.g. the LGPL build) or the dev build.
+FFMPEG = Path(__import__("os").environ.get("MLAB_FFMPEG_DIR") or REPO / "engines" / "ai-engine" / "vendor" / "ffmpeg") / "ffmpeg.exe"
 OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(tempfile.mkdtemp(prefix="mlab-p02-"))
 OUT.mkdir(parents=True, exist_ok=True)
 SONG = OUT / "Musica Teste MusicalLab.mp3"

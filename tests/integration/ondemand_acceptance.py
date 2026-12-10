@@ -204,6 +204,7 @@ looped = run("""
   return { ...r, underruns: e.memory.underruns };
 """)
 p = looped["player"]
+print("  loop capture:", {k: looped[k] for k in looped if k != "seams"}, flush=True)
 check(p["continuous"] and p["wraps"] >= 2,
       f"loop 70.5-72.9 s (seam at 72.0 s inside): player output = PCM for {p['runSeconds']} s across {p['wraps']} wraps")
 check(looped["underruns"] == 0, "no underruns")

@@ -39,7 +39,7 @@ O SQLite é aberto apenas pelo motor Python. Rust e React acessam dados exclusiv
 Stems e arquivos importados podem ter centenas de MB. Transferi-los por IPC JSON seria lento. A partir da Fase 02 o WebView lê os arquivos pelo protocolo de assets do Tauri, com escopo restrito a `$APPLOCALDATA/projects/**` (negando `*/.staging/**`) em `tauri.conf.json`. A CSP libera `asset:`/`http://asset.localhost` só em `connect-src` e `media-src`. O proxy carrega apenas JSON. O banco e os logs ficam fora do escopo.
 
 ### ADR-004 — Ciclo de vida do motor Python
-- Em desenvolvimento o Rust executa o Python do venv do projeto por **caminho absoluto** (nunca pelo PATH: nesta máquina `python` pode cair no stub da Microsoft Store). Em produção executa o sidecar PyInstaller.
+- Em desenvolvimento o Rust executa o Python do venv do projeto por **caminho absoluto** (nunca pelo PATH: nesta máquina `python` pode cair no stub da Microsoft Store). Em produção executa o Python embutido do instalador (ADR-021).
 - O stdin do filho fica num pipe aberto pelo Rust. O Python encerra quando lê EOF — isso acontece quando o Rust fecha o pipe ou quando o processo Rust morre, inclusive por crash.
 - Redundância: o Python também monitora o PID pai (`MLAB_PARENT_PID`) e encerra se ele desaparecer.
 - No fechamento normal o Rust fecha o stdin, aguarda até 5 s e então força o término.
@@ -62,7 +62,7 @@ Descoberto nos testes: o `python.exe` de um venv no Windows é um *launcher* que
 2. Monitoramento do PID pai.
 3. O processo do app entra, na inicialização, num Job Object com `KILL_ON_JOB_CLOSE`: todo processo filho ou neto herda o job, e o Windows encerra todos se o app morrer. O job permite *breakaway*, para que uma função futura que precise sobreviver ao app possa optar por sair explicitamente.
 
-O encerramento forçado usa `taskkill /T` (árvore de processos) com argumentos fixos. O PID informado no handshake é o do interpretador real. Em produção, o sidecar PyInstaller deve usar o modo *onedir*: o *onefile* também cria um processo filho.
+O encerramento forçado usa `taskkill /T` (árvore de processos) com argumentos fixos. O PID informado no handshake é o do interpretador real. Em produção o processo é o `python.exe` embutido (ADR-021), sem processo intermediário.
 
 ### ADR-010 — Sem telemetria
 O FastAPI traz ganchos OpenTelemetry opcionais, ativados por variáveis `OTEL_*`. O supervisor remove essas variáveis do ambiente do motor, e o próprio motor também as remove, definindo `OTEL_SDK_DISABLED=true` antes de criar a aplicação. Nenhum componente do produto envia dados para fora da máquina.
@@ -207,6 +207,62 @@ Descartados:
 
 Limitação: com velocidade ≠ 1 e loop, o nó de stretch guarda a região inteira do loop (memória limitada pelo tamanho do loop, não da música).
 
+### ADR-020 — Acordes com lv-chordia, tonalidade pelos acordes, estrutura por novidade
+Problema: a F06 pede acordes com tempo e confiança, tonalidade, transposição, navegação, exportação de cifra e estrutura, tudo local. Os caminhos prontos com bom resultado estavam bloqueados por licença (madmom: modelos CC BY-NC-SA; Chordino: GPL; Essentia: AGPL).
+
+Decisões do usuário (2026-12-09): motor **lv-chordia**; exportação **texto por compasso (.txt)** com tom e BPM no cabeçalho; nomes que **seguem o tom da reprodução + um ajuste só da cifra** (capotraste).
+
+Acordes (`analysis/chords_backend.py`, `analysis/lv_chordia/`):
+- lv-chordia (ISMIR 2019, Jiang et al.; código MIT, Music X Lab): conjunto de 5 redes ChordNet (CNN + BiLSTM, 6 saídas: tríade, baixo, 7ª, 9ª, 11ª, 13ª), probabilidades em média, Viterbi sobre o vocabulário "submission" (~170 acordes, com inversões).
+- Só o núcleo de inferência foi copiado (rede, álgebra de acordes, decodificador), com a licença. Não usamos o pacote: ele traz o framework `mir` (cache em pickle, subprocessos, download por URL, `torch.load` sem `weights_only`).
+- Entrada: FFmpeg → 22 050 Hz mono → `librosa.hybrid_cqt` (F#0, 36 bins por oitava, 288 bins, hop 512 ≈ 43 quadros/s). Confere com o resultado de referência do repositório (`yellow.wav`): 11 segmentos idênticos em CPU e GPU; pela decodificação do FFmpeg, 100 % dos quadros iguais.
+- Pesos: 5 arquivos de 5,7 MB do próprio repositório no GitHub, por URL com commit fixo (`raw.githubusercontent.com`, host novo na lista do manifesto), tamanho e SHA-256 fixados, `torch.load(weights_only=True)`, `strict=True`.
+- Confiança por segmento: média, nos quadros do segmento, da probabilidade a posteriori do acorde escolhido entre todos os do vocabulário.
+- GPU: a rede inteira de uma vez (o InstanceNorm usa a música toda; cortar em trechos mudaria o resultado). Em músicas de ~30 min o cuDNN recusa o LSTM (`CUDNN_STATUS_NOT_SUPPORTED`): as convoluções ficam na GPU e o LSTM roda na CPU, mesma conta. Falta de VRAM refaz tudo na CPU.
+- Medido (RTX 4060): "Laços" (4:09) em 4 s, pico de 528 MB de VRAM; 29 min em 17 s, pico de 3,5 GB.
+
+Tonalidade (`analysis/harmony.py`): perfis de Krumhansl-Kessler correlacionados com um histograma de classes de altura feito dos **acordes detectados** (notas do acorde ponderadas pela duração, baixo contado mais uma vez), não do croma bruto: o modelo de acordes já separou harmonia de melodia e bateria.
+- Regiões de tom: a mesma correlação numa janela de 24 s a cada 1 s, suavizada por Viterbi entre as 24 tonalidades com custo fixo de troca; regiões de menos de 12 s são absorvidas.
+- A fronteira de uma modulação vai para a troca de acorde que deixa mais tempo de acordes diatônicos de cada lado; em empate (acordes pivô), a mais tardia: a nova tonalidade começa no primeiro acorde que só cabe nela.
+- Tom global = o que ocupa mais tempo. A média da música inteira daria uma terceira tonalidade "entre" as duas ("Laços", Dó → Ré, dava Sol).
+- Confiança = quanto a correlação do tom escolhido supera a segunda colocada.
+
+Estrutura (`analysis/structure.py`): fronteiras por novidade de Foote (kernel em tabuleiro sobre a autossimilaridade de croma empilhado e timbre) em blocos de 0,37 s; picos a ≥ 8 s, compensados pelo atraso do empilhamento e levados à troca de acorde próxima (≤ 2,5 s) que mais separa os acordes de antes e de depois. Letras por agrupamento hierárquico dos histogramas de acordes de cada trecho: letras iguais = mesmo material harmônico. Sem nomes como "refrão": não dá para inferir com segurança.
+- Descartado: segmentação espectral pelo laplaciano (McFee & Ellis, galeria do librosa). Em "Laços" só isolou introdução e final; o corpo da música virou uma seção só.
+
+Job, cache e API: `analyze_chords` na fila de GPU, chave de cache = SHA-256 do original + modelo + pesos + parâmetros + versão do código; resultado em `analyses` (`analysis_type = "chords"`) com acordes, tom, regiões, seções. Mesma música em outro projeto: cópia. Rotas `GET/POST /projects/{id}/chords` (API_CONTRACTS).
+
+Interface: faixa de seções e acordes sob a faixa de batidas (mesmo eixo da forma de onda; clique num acorde vai até ele, numa seção a seleciona); painel "Harmonia" com tom e regiões, acorde atual e próximo, navegação (`,` `.` acordes; `<` `>` partes), "Repetir esta parte", nomes transpostos e grafados pelo tom (sustenidos em tons de sustenido, bemóis em tons de bemol; Dó/Lá menor com bemóis), cifra brasileira (C7M, Bm7(b5), B°, G/B).
+
+Exportação: o texto é montado no WebView (`chordChart.ts`, o mesmo código de nomes da tela) com os compassos da grade de batidas em uso (tempos fortes, inclusive corrigidos), 4 compassos por linha, seções e mudanças de tom abrindo linhas. O comando Rust `save_text_file` abre o diálogo nativo **Salvar** e grava UTF-8 com BOM: o WebView manda só um nome sugerido e o texto, nunca um caminho; extensão forçada para `.txt`, até 2 MB. Nenhum plugin de sistema de arquivos foi liberado.
+
+Limitações: acordes e estrutura são estimativas (a UI esmaece acordes com confiança < 50 % e pede conferência de ouvido); a exportação exige a grade de batidas; os pesos do lv-chordia não têm licença própria (LICENSE_AUDIT).
+
+### ADR-021 — Distribuição: Python embutido, torch CPU no instalador, aceleração GPU baixada
+Problema: a F07 pede um instalador que funcione num Windows limpo, sem ambiente de desenvolvimento. O ambiente de desenvolvimento tem 3,3 GB (1,7 GB comprimidos), quase todo do PyTorch CUDA (2,9 GB). O NSIS do Tauri não passa de ~2 GB (mmap de 32 bits, tauri#7372). A EULA do CUDA só permite redistribuir uma lista de bibliotecas "para uso em sistemas com GPU NVIDIA", e o wheel cu130 traz bibliotecas fora dessa lista.
+
+Decisões do usuário (2026-12-09): **CPU no instalador + pacote GPU baixado**; FFmpeg **LGPL shared** (FFmpeg-Builds, build datado com SHA-256); teste limpo no **Windows Sandbox**; **sem assinatura** por enquanto (o SmartScreen avisa).
+
+Motor empacotado (`infrastructure/scripts/build_engine_runtime.py` → `build/engine/`, recurso `engine/` do Tauri):
+- `python/`: CPython 3.12.10 *embeddable* oficial (python.org, SHA-256 do bundle sigstore). `python312._pth` fixa `sys.path` em `python312.zip`, `.`, `..\app`, `..\site-packages`, sem `import site`. Executado com `-I -m musicallab_engine` (isolado: ignora `PYTHON*` e o site do usuário).
+- `site-packages/`: cópia do venv sem torch/torchaudio CUDA, ferramentas de teste e o pacote editável; torch 2.14.1+cpu e torchaudio 2.11.0+cpu instalados dos wheels oficiais (download.pytorch.org, tamanho e SHA-256 fixados) com `pip --target --no-deps --no-index`. Cabeçalhos C++, CMake e `.lib` do torch saem (só servem para compilar extensões). `compileall` com o próprio Python embutido.
+- Runtime do Visual C++ *app-local* em `python/` (decisão do usuário, 2026-12-09): torch, torchaudio, numba e scikit-learn importam `msvcp140.dll`, `vcruntime140_threads.dll`, `msvcp140_atomic_wait.dll` e `vcomp140.dll`, que um Windows limpo não tem. As DLLs vêm da pasta de redistribuíveis do VS 2022 (14.44, "Distributable Code"). A pasta do `python.exe` vem antes do System32 na busca de DLLs; o teste de fumaça falha se alguma delas for carregada de fora do runtime. Achado numa varredura das importações de todos os PE do runtime antes do teste limpo.
+- `ffmpeg/`: build LGPLv3 shared (`ffmpeg.exe`, `ffprobe.exe`, DLLs, LICENSE e BUILD com URL e hash). Sem libgsm, libspeex e avisynth, que o app não usa.
+- `THIRD_PARTY_NOTICES.txt`: cada componente, sua licença e os textos completos.
+- Teste de fumaça no fim do build: importa torch, librosa, demucs, beat_this e o servidor com o Python embutido; exige torch CPU e nenhum caminho fora do runtime.
+- Rust: em release, `resource_dir/engine` (confere `python.exe`, `app/musicallab_engine` e `ffmpeg.exe`). Em debug, `MLAB_ENGINE_DIR` aponta para um runtime empacotado (para testar sem instalar). Variáveis passadas: `MLAB_ENGINE_PACKAGED=1`, `MLAB_FFMPEG_DIR`.
+
+Pacote de aceleração GPU (`runtime_pack.py`, item `torch_cuda` do manifesto, tipo `runtime`):
+- Baixado pelo mesmo downloader verificado dos modelos: wheels oficiais torch 2.14.1+cu130 (1,99 GB) e torchaudio 2.11.0+cu130, `download.pytorch.org`, tamanho e SHA-256 fixados. O app não redistribui DLLs da NVIDIA: o usuário baixa do servidor oficial, como um modelo.
+- Instalação: extração para `runtime/torch_cuda-<versão>.tmp` (nomes conferidos contra *zip-slip*; caminhos no formato `\\?\` porque as licenças dentro do wheel passam de 260 caracteres), `READY.json` com o hash, renomeação atômica, wheels apagados. Falha não deixa pasta.
+- Ativação no início do motor (antes de importar torch), só no modo empacotado: pasta pronta + driver com CUDA ≥ 13.0 (`cuDriverGetVersion` do `nvcuda.dll` de System32, por caminho absoluto) → a pasta vai para o início de `sys.path`. Sem driver ou driver antigo: segue o torch CPU. Vale depois de reiniciar o motor (botão no cartão).
+- A rota `/models` diz se o pacote está disponível, o motivo quando não está (sem NVIDIA, driver antigo, motor de desenvolvimento) e se está ativo. Remover em uso marca a pasta, apagada na próxima partida.
+- Medido nesta máquina (RTX 4060, driver 610.88, CUDA 13.3): download + instalação em ~60 s; depois do reinício, `2.14.1+cu130`, dispositivo `cuda`; batidas, acordes e separação na GPU.
+
+Downloads e certificados: um Windows recém-instalado baixa as raízes de certificado sob demanda, quando o CryptoAPI monta uma cadeia; o OpenSSL do Python nunca dispara isso. No teste limpo (Windows Sandbox) o download do Beat This! e do lv-chordia falhou com `CERTIFICATE_VERIFY_FAILED`. O downloader verifica contra o repositório do Windows **e** o pacote `certifi` (Mozilla), já embutido; a verificação continua obrigatória (`downloader.tls_context`).
+
+Limitações: instalador não assinado (aviso do SmartScreen); pasta de instalação com caminho longo (> ~120 caracteres) pode passar do limite de 260 em arquivos de licença do torch; só Windows x64; sem atualização automática.
+
 ## Estrutura de diretórios
 
 ```
@@ -222,7 +278,7 @@ musicallab-studio/
     src-tauri/                 Rust: supervisor do motor, proxy, capabilities
   engines/ai-engine/           motor Python (pacote musicallab_engine)
   packages/shared-types/       tipos TS dos contratos da API
-  infrastructure/              scripts de desenvolvimento; empacotamento e instaladores [F07]
+  infrastructure/              scripts de desenvolvimento e de empacotamento (FFmpeg LGPL, runtime do motor)
   tests/                       testes de integração entre motores
   docs/                        esta documentação
 ```
