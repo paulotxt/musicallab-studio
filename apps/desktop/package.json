@@ -1,7 +1,7 @@
 {
   "name": "@musicallab/desktop",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -13,7 +13,7 @@
     "tauri:build": "tauri build"
   },
   "dependencies": {
-    "@musicallab/shared-types": "^0.1.0",
+    "@musicallab/shared-types": "^0.2.0",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "lucide-react": "^1.87.0",

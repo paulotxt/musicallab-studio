@@ -8,7 +8,7 @@
 Separe os instrumentos de uma música, mude velocidade e tom, veja batidas e acordes em tempo real, sem enviar áudio para nenhum servidor.
 
 ![Windows 11](https://img.shields.io/badge/Windows%2011-x64-0078D4?logo=windows11&logoColor=white)
-![Versão](https://img.shields.io/badge/vers%C3%A3o-0.1.0-7C5CFF)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-0.2.0-7C5CFF)
 ![100% local](https://img.shields.io/badge/IA-100%25%20local-22C55E)
 ![Tauri 2](https://img.shields.io/badge/Tauri-2-FFC131?logo=tauri&logoColor=black)
 ![PyTorch](https://img.shields.io/badge/PyTorch-2.14-EE4C2C?logo=pytorch&logoColor=white)
@@ -33,6 +33,7 @@ Separe os instrumentos de uma música, mude velocidade e tom, veja batidas e aco
 | 🥁 | **Tempo** | BPM, batidas e tempos fortes (Beat This!), metrônomo, contagem antes de tocar, *tap tempo* |
 | 🎼 | **Harmonia** | Acordes com tempo e confiança, tonalidade e modulações, partes da música (A, B, C…), transposição dos nomes e cifra por compasso em `.txt` |
 | 🔁 | **Prática** | Loop de trechos, marcadores, "repetir esta parte", navegação de acorde em acorde |
+| 💾 | **Exportação** | Mixagem ou stems separados, com a velocidade e o tom que você ouve, em WAV, FLAC, MP3 ou AAC/M4A; mostra pico e aviso de clipping |
 | ⚡ | **GPU opcional** | Funciona só com o processador; com placa NVIDIA, o app oferece baixar a aceleração CUDA |
 
 Formatos aceitos: MP3, WAV, FLAC, M4A, AAC e OGG. O arquivo original nunca é alterado.
@@ -62,7 +63,7 @@ Formatos aceitos: MP3, WAV, FLAC, M4A, AAC e OGG. O arquivo original nunca é al
 
 ### Passo a passo
 
-1. Baixe **`MusicalLab.Studio_0.1.0_x64-setup.exe`** (~247 MB) na página de [**Releases**](https://github.com/paulotxt/musicallab-studio/releases/latest).
+1. Baixe **`MusicalLab.Studio_0.2.0_x64-setup.exe`** (~247 MB) na página de [**Releases**](https://github.com/paulotxt/musicallab-studio/releases/latest).
 2. Execute o instalador. Ele instala só para o seu usuário e **não pede administrador**.
 3. O instalador ainda não tem assinatura digital, então o Windows pode mostrar *"O Windows protegeu o computador"*. Clique em **Mais informações → Executar assim mesmo**.
 4. Abra o **MusicalLab Studio** pelo atalho na área de trabalho ou no menu Iniciar.
@@ -124,11 +125,11 @@ Preparar o ambiente e gerar o instalador: [`docs/development/SETUP.md`](docs/dev
 
 ## 🗺️ Estado
 
-Versão **0.1.0**. As sete fases do plano estão concluídas, cada uma com critério de aceitação executado no app real:
+Versão **0.2.0**. As sete fases do plano estão concluídas, cada uma com critério de aceitação executado no app real, e a exportação de áudio entrou nesta versão:
 
-`✅ Fundação` `✅ Importação e player` `✅ Separação` `✅ Mixer` `✅ Ferramentas musicais` `✅ Inteligência musical` `✅ Distribuição`
+`✅ Fundação` `✅ Importação e player` `✅ Separação` `✅ Mixer` `✅ Ferramentas musicais` `✅ Inteligência musical` `✅ Distribuição` `✅ Exportação`
 
-Próximos passos: **exportação** do mix e dos stems, **letra sincronizada** e **gravação de prática**.
+Próximos passos: **letra sincronizada** e **gravação de prática**.
 
 ## ⚖️ Licenças
 
