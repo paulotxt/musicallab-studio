@@ -81,7 +81,7 @@ class JobContext:
 JobHandler = Callable[[JobContext], str | None]
 """A handler returns the relative result path (or None) and raises on failure."""
 
-Queue = Literal["default", "gpu"]
+Queue = Literal["default", "gpu", "export"]
 
 
 class JobManager:
@@ -92,6 +92,8 @@ class JobManager:
         self._executors: dict[Queue, ThreadPoolExecutor] = {
             "default": ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="mlab-job"),
             "gpu": ThreadPoolExecutor(max_workers=1, thread_name_prefix="mlab-gpu"),
+            # Exports (ADR-022): CPU-bound, one at a time, never waiting behind a separation.
+            "export": ThreadPoolExecutor(max_workers=1, thread_name_prefix="mlab-export"),
         }
         self._futures: dict[str, Future[None]] = {}
         self._lock = threading.Lock()

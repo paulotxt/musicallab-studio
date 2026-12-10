@@ -223,6 +223,19 @@ Caminhos relativos ao `data_dir` (do `engine_status`), com `/`. A UI lê os arqu
 }
 ```
 
+## Rotas — Exportação (ADR-022)
+
+| Método | Rota | Corpo / retorno |
+|---|---|---|
+| POST | `/projects/{id}/exports` | `ExportIn` → 202 `Job` (`export_audio`, fila `export`) |
+| GET | `/projects/{id}/exports/{job_id}` | `ExportOut` (o `export.json` da exportação) |
+
+`ExportIn`: `kind` (`mix`/`stems`), `format` (`wav`/`flac`/`mp3`/`m4a`), `bit_depth` (16/24, padrão 24; só sem perda), `sample_rate` (taxa do render, 8 000–192 000), `rate` (0,5–1,5), `semitones` (−12…12), `start_s` (≥ 0), `end_s` (opcional, > `start_s`), `layers` (1–7: `track_id`, `name` `^[a-z0-9_]{1,32}$`, `label` ≤ 40, `gain` 0–64, `pan` −1…1; a primeira é o original), `stem_ids` (stems a exportar em `kind = stems`, até 6).
+
+Erros: 404 projeto ou exportação inexistente (ou `job_id` inválido); 400 camadas que não são deste projeto, ids repetidos, stems sem `stem_ids`, trecho inválido; 409 mixagem com todas as camadas mudas ou outra exportação em andamento; 422 fora dos limites; 503 sem a DLL do stretch (fora de 1,00×/0 st) ou sem o encoder do formato no FFmpeg.
+
+`ExportOut`: `job_id`, `kind`, `format`, `format_label`, `bit_depth`, `sample_rate` (dos arquivos), `render_rate`, `rate`, `semitones`, `start_s`, `end_s`, `duration_s`, `stems_level_db`, `processing_s`, `files[]` (`name`, `label`, `relative_path`, `size_bytes`, `peak_dbfs`, `clipped_samples`, `track_id`).
+
 ## Comando Tauri (UI → Rust)
 
 | Comando | Argumentos | Retorno |
@@ -230,5 +243,6 @@ Caminhos relativos ao `data_dir` (do `engine_status`), com `/`. A UI lê os arqu
 | `engine_status` | — | `{state: "starting"|"ready"|"failed"|"stopped", version, pid, data_dir, error}` (campos nulos quando desconhecidos; `pid` é o do interpretador real, do handshake) |
 | `engine_request` | `{method, path, body?}` | `{status, body}` — `path` deve começar com `/api/v1/` |
 | `engine_restart` | — | novo `engine_status` |
+| `save_export_files` | `{files: string[]}` (1–8 caminhos relativos ao diretório de dados) | caminho escolhido ou `null` se cancelado. Um arquivo: diálogo "Salvar como" com a extensão forçada; vários: escolha de pasta (nome livre com " (n)"). Só aceita `projects/<id>/exports/<job>/<arquivo>` com extensão de áudio, canonicalizado dentro do diretório de dados |
 
 O Rust rejeita método fora de GET/POST/PUT/PATCH/DELETE, caminho fora de `/api/v1/`, caminho com `..`, `\`, `//`, `://` ou caracteres de controle.

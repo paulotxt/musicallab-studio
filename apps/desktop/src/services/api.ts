@@ -6,6 +6,8 @@ import type {
   Beats,
   BeatsEdit,
   ChordAnalysis,
+  ExportRequest,
+  ExportResult,
   HardwareReport,
   Health,
   ImportResult,
@@ -86,6 +88,12 @@ export const api = {
   getChords: (projectId: string) => call<ChordAnalysis | null>("GET", `/projects/${encodeURIComponent(projectId)}/chords`),
   analyzeChords: (projectId: string, modelId: string) =>
     call<AnalyzeChordsResult>("POST", `/projects/${encodeURIComponent(projectId)}/chords`, { model_id: modelId }),
+
+  /** Renders the mix or the stems as heard now (ADR-022); the result: getExport. */
+  startExport: (projectId: string, body: ExportRequest) =>
+    call<Job>("POST", `/projects/${encodeURIComponent(projectId)}/exports`, body),
+  getExport: (projectId: string, jobId: string) =>
+    call<ExportResult>("GET", `/projects/${encodeURIComponent(projectId)}/exports/${encodeURIComponent(jobId)}`),
 
   listJobs: () => call<Job[]>("GET", "/jobs"),
   getJob: (id: string) => call<Job>("GET", `/jobs/${encodeURIComponent(id)}`),

@@ -26,6 +26,8 @@ from musicallab_engine.audio.importer import JOB_TYPE as IMPORT_JOB_TYPE
 from musicallab_engine.audio.importer import make_import_handler
 from musicallab_engine.config import Settings
 from musicallab_engine.db import create_db_engine, create_session_factory, upgrade_to_head
+from musicallab_engine.export.job import JOB_TYPE as EXPORT_JOB_TYPE
+from musicallab_engine.export.job import make_export_handler
 from musicallab_engine.jobs import JobManager
 from musicallab_engine.separation.job import JOB_TYPE as SEPARATION_JOB_TYPE
 from musicallab_engine.separation.job import make_separation_handler
@@ -76,6 +78,7 @@ def create_app(settings: Settings) -> FastAPI:
     )
     job_manager.register(BEATS_JOB_TYPE, make_beats_handler(settings, session_factory), queue="gpu")
     job_manager.register(CHORDS_JOB_TYPE, make_chords_handler(settings, session_factory), queue="gpu")
+    job_manager.register(EXPORT_JOB_TYPE, make_export_handler(settings, session_factory), queue="export")
     job_manager.recover_interrupted()
     _remove_stale_staging(settings)
     remove_partial_downloads(settings)

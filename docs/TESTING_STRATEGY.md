@@ -155,6 +155,13 @@
 - Windows Sandbox (`infrastructure/sandbox/run-sandbox-test.ps1`): Windows limpo, sem Python, FFmpeg nem GPU. Instala em modo silencioso, abre o app como um usuário e grava um print da tela (`app-window.png`), depois roda o roteiro com `--direct-engine`: o WebView2 do Sandbox ignora `--remote-debugging-port` (variável de ambiente e chave de registro), então o roteiro abre o motor instalado como o supervisor do Rust faz (mesmo Python, flags, pasta e variáveis; token e pasta de dados próprios) e faz todas as checagens do motor pela API. Resultados em `build/sandbox/results`.
 - `test_runtime_pack.py::test_downloads_trust_certifi_roots`: com o repositório do sistema vazio, o downloader ainda tem as raízes do `certifi` e exige certificado e nome do host.
 
+## Exportação (ADR-022) — o que é testado
+
+- Motor (`tests/test_export.py`): pan igual ao `StereoPannerNode`; mixagem só do original bit a bit igual ao cache; soma e contagem de clipping; stretch nativo a 0,75× com ataques no lugar (≤ 6 ms) e +3 st no pico certo; canais sem camada repetem as camadas como no worklet; nomes de arquivo e taxa de saída; pela API: WAV 24 a 1,00× igual ao cache PCM, stems FLAC 16 a 0,75×/+2 st, MP3/M4A a 1,25×, trecho, exportação antiga apagada, erros 400/404/409/422; migração 0005 preserva as linhas.
+- Paridade (`tests/integration/stretch_parity.py`, precisa do Node e do `node_modules`): DLL nativa × WASM do pacote npm no mesmo laço, 6 combinações de velocidade e tom.
+- No app (`tests/integration/export_acceptance.py OUT [--port 9334] [--long]`, app de dev com CDP): música nova a cada execução (bateria 120 BPM + C G Am F), separada; mixer não neutro (fader, pan, mudo); exportação pelo clique em "Exportar"; 1,00× = saída gravada do master; 0,75×/+2 st com duração exata, espectro de longo prazo igual ao da reprodução, 90 BPM e acordes D A Bm G no arquivo; stems FLAC 16; MP3 e M4A do loop; cancelar; `save_export_files` recusa caminhos fora das exportações; `--long`: música de 30 min a 0,75× com a memória privada do motor limitada.
+- No app instalado (`tests/integration/export_installed_check.py OUT [--port 9333]`, depois do `phase07_acceptance.py`, com o Python embutido do app): build sem seam de dev, painel no Studio, mixagem 0,75×/+2 st com a DLL empacotada (duração e sinal), stems FLAC 16, comando de salvar recusa caminho fora das exportações.
+
 ## Fases seguintes
 
 | Recurso | Teste |

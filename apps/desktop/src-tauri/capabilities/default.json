@@ -1,13 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main window: engine commands, native open-file dialog, saving a text export through the native save dialog (save_text_file: the path comes from the dialog, not the WebView) and drag-drop events. No shell, fs, http or opener plugins; project files are read only through the asset protocol, scoped to $APPLOCALDATA/projects.",
+  "description": "Main window: engine commands, native open-file dialog, saving a text export or exported audio through native dialogs (save_text_file, save_export_files: the destination comes from the dialog, not the WebView; exported audio must be inside projects/*/exports) and drag-drop events. No shell, fs, http or opener plugins; project files are read only through the asset protocol, scoped to $APPLOCALDATA/projects.",
   "windows": ["main"],
   "permissions": [
     "allow-engine-status",
     "allow-engine-request",
     "allow-engine-restart",
     "allow-save-text-file",
+    "allow-save-export-files",
     "dialog:allow-open",
     "core:event:allow-listen",
     "core:event:allow-unlisten"

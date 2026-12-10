@@ -34,6 +34,7 @@ REPO = Path(__file__).resolve().parents[2]
 ENGINE = REPO / "engines" / "ai-engine"
 VENV_SITE = ENGINE / ".venv" / "Lib" / "site-packages"
 FFMPEG_LGPL = ENGINE / "vendor" / "ffmpeg-lgpl"
+STRETCH = ENGINE / "vendor" / "stretch"  # mlab_stretch.dll + licenses (build_stretch.py, ADR-022)
 OUT = REPO / "build" / "engine"
 DOWNLOADS = REPO / "build" / "_downloads"
 MARKER = "musicallab-engine-runtime"
@@ -164,6 +165,9 @@ def write_notices(site: Path) -> None:
         banner("FFmpeg (LGPL build, shared libraries) - GNU LGPL v3 or later"),
         (OUT / "ffmpeg" / "BUILD.txt").read_text("utf-8-sig", errors="replace"),
         (OUT / "ffmpeg" / "LICENSE.txt").read_text("utf-8", errors="replace"),
+        banner("Signalsmith Stretch 1.3.2 + signalsmith-linear 0.1.2 (stretch/mlab_stretch.dll) - MIT",
+               "Source: https://github.com/Signalsmith-Audio/signalsmith-stretch (built by build_stretch.py)"),
+        *(f.read_text("utf-8", errors="replace") for f in sorted((OUT / "stretch").glob("LICENSE*"))),
     ]
     dists = sorted(distributions(path=[str(site)]), key=lambda d: d.metadata["Name"].lower())
     index = []
@@ -197,6 +201,33 @@ def write_notices(site: Path) -> None:
     (OUT / "THIRD_PARTY_NOTICES.txt").write_text("\n".join(head + parts[6:]) + "\n", "utf-8")
 
 
+def pe_imports(path: Path) -> list[str]:
+    """DLL names in a PE32+ file's import table (enough to check the stretch DLL needs no CRT)."""
+    import struct
+
+    data = path.read_bytes()
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    sections, opt_size = struct.unpack_from("<H", data, pe + 6)[0], struct.unpack_from("<H", data, pe + 20)[0]
+    opt = pe + 24
+    import_rva = struct.unpack_from("<I", data, opt + 112 + 8)[0]  # data directory 1 (PE32+)
+    table = [struct.unpack_from("<IIIII", data, pe + 24 + opt_size + 40 * i + 8) for i in range(sections)]
+
+    def offset(rva: int) -> int:
+        for vsize, vaddr, _rsize, raw, _ in table:
+            if vaddr <= rva < vaddr + max(vsize, _rsize):
+                return rva - vaddr + raw
+        raise ValueError(f"RVA {rva:#x} outside the sections of {path}")
+
+    names, at = [], offset(import_rva)
+    while True:
+        name_rva = struct.unpack_from("<I", data, at + 12)[0]
+        if name_rva == 0:
+            return names
+        start = offset(name_rva)
+        names.append(data[start:data.index(b"\0", start)].decode("ascii"))
+        at += 20
+
+
 def vc_redist() -> Path:
     """Newest x64 redistributable folder of an installed Visual Studio 2022 (any edition)."""
     found = [p for root in VS_ROOTS for p in root.glob("*/VC/Redist/MSVC/14.*/x64")
@@ -209,6 +240,8 @@ def vc_redist() -> Path:
 def main() -> None:
     if not (FFMPEG_LGPL / "BUILD.txt").is_file():
         raise SystemExit("LGPL FFmpeg missing: run infrastructure/scripts/setup-ffmpeg-lgpl.ps1 first")
+    if not (STRETCH / "mlab_stretch.dll").is_file():
+        raise SystemExit("stretch DLL missing: run infrastructure/scripts/build_stretch.py first")
     if OUT.exists():
         if not (OUT / "BUILD.json").is_file() or json.loads((OUT / "BUILD.json").read_text())["marker"] != MARKER:
             raise SystemExit(f"{OUT} exists and is not an engine runtime build: not deleting it")
@@ -260,6 +293,13 @@ def main() -> None:
     log("ffmpeg: LGPL build")
     shutil.copytree(FFMPEG_LGPL, OUT / "ffmpeg")
 
+    log("stretch: mlab_stretch.dll (Signalsmith Stretch, MIT)")
+    shutil.copytree(STRETCH, OUT / "stretch")
+    # Built with /MT: the DLL must not need any CRT DLL (a clean Windows has none).
+    imports = [n.lower() for n in pe_imports(OUT / "stretch" / "mlab_stretch.dll")]
+    if any(not (n == "kernel32.dll" or n.startswith("api-ms-win-core")) for n in imports):
+        raise SystemExit(f"mlab_stretch.dll imports more than KERNEL32: {imports}")
+
     log("bytecode: compileall with the embedded interpreter")
     py = OUT / "python" / "python.exe"
     # Some packages carry test files that do not compile on 3.12; those stay as source only.
@@ -292,6 +332,17 @@ def main() -> None:
     outside = [p for p in smoke.pop("crt") if not p.lower().startswith(str(OUT).lower())]
     if outside:
         raise SystemExit(f"Visual C++ runtime loaded from outside the runtime: {outside}")
+
+    # The stretch DLL as the launcher finds it (MLAB_ENGINE_PACKAGED=1: <runtime>/stretch).
+    stretch_env = {**env, "MLAB_ENGINE_PACKAGED": "1"}
+    res = subprocess.run([str(py), "-I", "-c",
+                          "from musicallab_engine.audio import stretch as s; import json;"
+                          "st = s.Stretch(14, 48000); print(json.dumps({'latency': st.latency_frames,"
+                          " 'path': str(s.dll_candidates()[0])})); st.close()"],
+                         cwd=OUT / "app", env=stretch_env, capture_output=True, text=True)
+    if res.returncode != 0:
+        raise SystemExit(f"stretch smoke test failed:\n{res.stderr[-3000:]}")
+    smoke["stretch"] = json.loads(res.stdout.strip().splitlines()[-1])
 
     write_notices(site)
     log("notices: THIRD_PARTY_NOTICES.txt")

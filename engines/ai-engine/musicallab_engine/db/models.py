@@ -268,7 +268,7 @@ class InstalledModel(Base):
 class ExportHistory(Base):
     __tablename__ = "export_history"
     __table_args__ = (
-        CheckConstraint("format IN ('wav','flac','mp3')", name="ck_export_format"),
+        CheckConstraint("format IN ('wav','flac','mp3','m4a')", name="ck_export_format"),
         Index("ix_export_history_project_id", "project_id"),
     )
 

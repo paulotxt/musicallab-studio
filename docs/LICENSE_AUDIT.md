@@ -49,7 +49,9 @@ Esta auditoria é técnica, não jurídica. Antes de distribuir o instalador ela
 | FFmpeg 8.0.1 do `static_ffmpeg` (gyan.dev essentials) | **GPL-3.0** (`--enable-gpl --enable-version3`, x264, x265, librubberband) | **DEV** | Não pode ir no instalador de um produto fechado. Copiado para `engines/ai-engine/vendor/ffmpeg/` (fora do git) por `infrastructure/scripts/setup-ffmpeg-dev.ps1` |
 | FFmpeg n8.1.4 LGPL shared (FFmpeg-Builds `autobuild-2026-12-09-12-43`, SHA-256 fixado) | **LGPL-3.0+** (`--enable-version3`, sem `--enable-gpl`/`--enable-nonfree`) | OK | No instalador (`engine/ffmpeg/`): DLLs dinâmicas, processo separado, LICENSE e BUILD (URL, hash, fonte) junto. `infrastructure/scripts/setup-ffmpeg-lgpl.ps1` |
 | LAME (encoder MP3) | LGPL-2.0 | OK | Dentro do build LGPL do FFmpeg |
-| Rubber Band Library | GPL-2.0+ ou licença comercial | **BLOQUEADA** | Só com compra da licença comercial |
+| Signalsmith Stretch 1.3.2 (commit `222093b4`) + signalsmith-linear 0.1.2, compilados em `mlab_stretch.dll` | MIT | OK | Exportação com velocidade/tom (ADR-022). No instalador em `engine/stretch/` com os dois LICENSE; texto também no `THIRD_PARTY_NOTICES.txt`. Fontes baixadas por `build_stretch.py` com SHA-256 fixado |
+| Encoder AAC nativo do FFmpeg (exportação M4A) | LGPL-3.0+ (parte do build LGPL) | **VERIFICAR** | O código é LGPL, mas o formato AAC tem patentes (pool Via LA). Distribuir um encoder AAC num produto comercial pode exigir licença de patente; confirmar antes de vender o app. MP3: patentes expiradas (2017) |
+| Rubber Band Library | GPL-2.0+ ou licença comercial | **BLOQUEADA** | Só com compra da licença comercial. Não usada: a exportação usa o Signalsmith (decisão 2 abaixo) |
 | SoundTouch | LGPL-2.1 | OK | Alternativa de qualidade inferior |
 
 ## Modelos de IA
@@ -87,6 +89,6 @@ Esta auditoria é técnica, não jurídica. Antes de distribuir o instalador ela
 ## Decisões pendentes (registradas, não tomadas)
 
 1. **FFmpeg de distribuição:** decidido na F07 (build LGPL shared do FFmpeg-Builds, ADR-021).
-2. **Time-stretch de exportação:** Signalsmith Stretch (MIT, já usado em tempo real na F05) versus licença comercial do Rubber Band.
+2. **Time-stretch de exportação:** decidido em 2026-12-10 (Signalsmith Stretch, MIT, o mesmo da reprodução, compilado como DLL nativa; ADR-022). Rubber Band não é usado.
 3. **Acordes:** decidido na F06 (lv-chordia, ADR-020). Falta confirmar a licença dos pesos antes da F07.
 4. **Pesos de separação:** publicar só modelos com licença verificada; manter manifesto com URL, hash SHA-256 e licença de cada peso.

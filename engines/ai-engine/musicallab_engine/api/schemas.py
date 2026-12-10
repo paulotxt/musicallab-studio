@@ -352,3 +352,60 @@ class AnalyzeChordsOut(BaseModel):
 
     job: JobOut | None
     chords: ChordsOut | None
+
+
+# -- export (ADR-022) ------------------------------------------------------------------------
+class ExportLayerIn(BaseModel):
+    """One AudioEngine layer as it plays now: gain and pan exactly as the app sets them."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    track_id: str = Field(min_length=1, max_length=36)
+    name: str = Field(pattern=r"^[a-z0-9_]{1,32}$")
+    label: str = Field(default="", max_length=40)
+    gain: float = Field(ge=0, le=64, allow_inf_nan=False)
+    pan: float = Field(ge=-1, le=1, allow_inf_nan=False)
+
+
+class ExportIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["mix", "stems"]
+    format: Literal["wav", "flac", "mp3", "m4a"]
+    bit_depth: Literal[16, 24] = 24
+    sample_rate: int = Field(ge=8_000, le=192_000)
+    rate: float = Field(ge=0.5, le=1.5, allow_inf_nan=False)
+    semitones: int = Field(ge=-12, le=12)
+    start_s: float = Field(default=0, ge=0, allow_inf_nan=False)
+    end_s: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    layers: list[ExportLayerIn] = Field(min_length=1, max_length=7)
+    stem_ids: list[str] = Field(default_factory=list, max_length=6)
+
+
+class ExportFileOut(BaseModel):
+    name: str
+    label: str
+    relative_path: str
+    size_bytes: int
+    peak_dbfs: float | None
+    clipped_samples: int
+    track_id: str | None
+
+
+class ExportOut(BaseModel):
+    job_id: str
+    project_id: str
+    kind: str
+    format: str
+    format_label: str
+    bit_depth: int | None
+    sample_rate: int
+    render_rate: int
+    rate: float
+    semitones: int
+    start_s: float
+    end_s: float
+    duration_s: float
+    stems_level_db: float
+    processing_s: float
+    files: list[ExportFileOut]

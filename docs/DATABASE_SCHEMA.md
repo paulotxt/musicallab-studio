@@ -171,15 +171,15 @@ Uma linha por modelo do manifesto instalado (F03). O modelo só conta como insta
 | id | TEXT PK |
 | project_id | TEXT FK → projects.id, CASCADE |
 | export_type | TEXT (`stem`, `stems`, `mix`, `region`) |
-| format | TEXT (`wav`, `flac`, `mp3`) |
+| format | TEXT (`wav`, `flac`, `mp3`, `m4a`) |
 | params_json | TEXT |
 | relative_path | TEXT |
 | created_at | DATETIME |
 
-Índices: `ix_export_history_project_id`.
+Índices: `ix_export_history_project_id`. Uma linha por arquivo exportado (`export_type` `mix` ou `stem`; `params_json` com velocidade, tom, trecho, pico e o job).
 
 ## Migrações
 
-`engines/ai-engine/musicallab_engine/db/migrations/versions/`. Revisões: `0001_initial`; `0002_import_and_markers` (F02: três colunas em `tracks`, tabela `markers`; aplicada sem perda sobre o banco da F01 em 2026-12-04); `0003_separations` (F03: tabela `separations`, `tracks.separation_id`; aplicada sem perda sobre o banco da F02 em 2026-12-07); `0004_track_mix` (F04: quatro colunas do mixer em `tracks`, só com `ALTER TABLE ADD COLUMN`; testada numa cópia do banco real e aplicada sem perda em 2026-12-07: 20 projetos, 95 faixas, 16 separações). Toda mudança de modelo exige nova revisão e atualização deste documento.
+`engines/ai-engine/musicallab_engine/db/migrations/versions/`. Revisões: `0001_initial`; `0002_import_and_markers` (F02: três colunas em `tracks`, tabela `markers`; aplicada sem perda sobre o banco da F01 em 2026-12-04); `0003_separations` (F03: tabela `separations`, `tracks.separation_id`; aplicada sem perda sobre o banco da F02 em 2026-12-07); `0004_track_mix` (F04: quatro colunas do mixer em `tracks`, só com `ALTER TABLE ADD COLUMN`; testada numa cópia do banco real e aplicada sem perda em 2026-12-07: 20 projetos, 95 faixas, 16 separações). `0005_export_m4a` (exportação, ADR-022: recria `export_history` para o CHECK aceitar `m4a`, copiando as linhas; testada com linhas existentes). Toda mudança de modelo exige nova revisão e atualização deste documento.
 
 **Chaves estrangeiras durante migrações (ADR-016):** `upgrade_to_head` desliga `foreign_keys` antes da transação, confere `PRAGMA foreign_key_check` antes do commit e religa as chaves depois. Sem isso, uma migração batch que recria `tracks` dispararia o `ON DELETE CASCADE` e apagaria separações e stems. Toda migração nova é testada numa cópia do banco real antes de rodar no app.

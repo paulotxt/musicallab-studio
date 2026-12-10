@@ -10,10 +10,12 @@ import { useNavStore } from "../../stores/navStore";
 import { useProjectsStore } from "../../stores/projectsStore";
 import { useBeatsStore } from "../../stores/beatsStore";
 import { useChordsStore } from "../../stores/chordsStore";
+import { useExportStore } from "../../stores/exportStore";
 import { useSeparationStore } from "../../stores/separationStore";
 import { useStudioStore } from "../../stores/studioStore";
 import { ChordsPanel } from "../chords/ChordsPanel";
 import { ChordStrip } from "../chords/ChordStrip";
+import { ExportPanel } from "../export/ExportPanel";
 import { ImportButton } from "../import/ImportControls";
 import { BeatStrip } from "../tempo/BeatStrip";
 import { TempoPanel } from "../tempo/TempoPanel";
@@ -108,6 +110,7 @@ export function StudioScreen() {
   }, [engineReady]);
   const readyProjectId = status === "ready" ? (project?.id ?? null) : null;
   useEffect(() => {
+    useExportStore.getState().reset(readyProjectId);
     if (readyProjectId) {
       void useBeatsStore.getState().load(readyProjectId);
       void useChordsStore.getState().load(readyProjectId);
@@ -172,6 +175,7 @@ export function StudioScreen() {
           {status === "ready" && <StemsPanel />}
           {status === "ready" && <TempoPanel />}
           {status === "ready" && <ChordsPanel />}
+          {status === "ready" && <ExportPanel />}
           <MarkersPanel />
           <div>
             <h3 className="px-2 pb-2 text-xs font-semibold tracking-wider text-text-muted uppercase">Arquivo</h3>

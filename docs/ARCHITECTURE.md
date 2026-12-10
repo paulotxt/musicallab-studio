@@ -263,6 +263,23 @@ Downloads e certificados: um Windows recém-instalado baixa as raízes de certif
 
 Limitações: instalador não assinado (aviso do SmartScreen); pasta de instalação com caminho longo (> ~120 caracteres) pode passar do limite de 260 em arquivos de licença do torch; só Windows x64; sem atualização automática.
 
+### ADR-022 — Exportação de áudio: render offline com o mesmo Signalsmith da reprodução
+Problema: exportar a mixagem e os stems com a velocidade e o tom que o usuário ouve. A reprodução usa o Signalsmith Stretch 1.3.2 em WASM dentro de um AudioWorklet (ADR-018); o motor Python não roda WASM, e o `python-stretch` do PyPI traz uma versão 42 commits mais velha (`ffa45981`) e processa a música inteira na memória.
+
+Decisões do usuário (2026-12-10): exportar **mixagem e stems**; velocidade e tom entram **"igual ao que se ouve"**; formatos **WAV, FLAC, MP3 e AAC/M4A**.
+
+Decisões de implementação:
+- **DLL nativa do mesmo código** (`engines/ai-engine/native/mlab_stretch.cpp`, construída por `infrastructure/scripts/build_stretch.py`): Signalsmith Stretch no commit `222093b4` (o mesmo do pacote npm 1.3.2) e signalsmith-linear 0.1.2, ambos MIT, baixados com tamanho e SHA-256 fixados; MSVC `/O2 /fp:precise /MT` (sem dependência do runtime do VC++: só importa `KERNEL32.dll`). `/fp:fast` divergia muito mais do WASM.
+- A API C reproduz o laço do worklet em modo buffer bloco a bloco: blocos de 128 quadros; `outputTime = t + outLat/sr`, `inputTime = início + outputTime × rate + inLat/sr`, fim da janela `floor(inputTime × sr + 0,5)` (o `Math.round` do JS); janela de `inLat + outLat` quadros, `seek(janela, rate)`, `process(0, 128)`; a cada bloco `setTransposeSemitones(st, 8000/sr)`, `setFormantSemitones(0, false)`, `setFormantBase(0)`.
+- **Mesmo leiaute de canais**: sempre 14 canais (7 camadas estéreo: original + stems), porque a detecção de picos do Signalsmith soma a energia de todos os canais. O worklet lê o canal c do array `c % arrays` (o app enfileira 2 arrays por camada), então com 5 camadas os canais 10–13 repetem original e 1º stem; a exportação preenche igual (`read_window`).
+- Ganho e pan depois do stretch, com o algoritmo do `StereoPannerNode` (entrada estéreo) e os ganhos que o `AudioEngine` aplica de fato (`layerLevel`, `layerPan`: fader, mudo, solo, modo de escuta). O volume geral (de audição) não entra. Stems saem no nível do arquivo do stem, sem fader/pan, mas com velocidade/tom.
+- Render na taxa do `AudioContext` a partir do cache PCM (ADR-019), mapeado em memória e processado em blocos de 1024 × 128 quadros; o FFmpeg converte para a taxa original da música e codifica (WAV 16/24, FLAC 16/24 com dither triangular em 16 bits, MP3 320k até 48 kHz, AAC 256k em M4A). Em 1,00× / 0 st não há stretch: cópia direta do cache.
+- Job na fila `export` (1 trabalhador), cancelável; arquivos em `projects/<id>/exports/<job>/` com `export.json` (formato, taxa, pico e amostras acima de 0 dBFS por arquivo); só a exportação mais recente de cada projeto fica guardada. "Salvar como…" / "Salvar na pasta…" copia pelo comando Tauri `save_export_files`, que só aceita arquivos de áudio em `projects/<id>/exports/<job>/`.
+
+Medido: nativo × WASM (mesmas entradas, `tests/integration/stretch_parity.py`) com SNR de forma de onda de 88–90 dB sem mudança de tom; com tom a fase deriva (seno/cosseno da libm diferem), SNR de magnitude ≥ 46 dB (+12 st) e ≥ 58 dB nos casos comuns. Nos stems reais da música de aceitação a +2 st a diferença de espectro médio por banda foi 0,00 dB. No app, o arquivo exportado a 1,00× é a saída do master gravada (resíduo −114 dB, quantização de 24 bits); a 0,75×/+2 st o espectro de longo prazo difere 0,14 dB da reprodução, o mesmo que a reprodução difere dela mesma começando de outro ponto (0,13 dB).
+
+Limitações: a reprodução e a exportação não são idênticas amostra a amostra com stretch (a grade de 128 quadros cai em pontos diferentes conforme onde o Play começou); AAC tem patentes (ver `LICENSE_AUDIT.md`); só a última exportação fica no projeto.
+
 ## Estrutura de diretórios
 
 ```

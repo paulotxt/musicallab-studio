@@ -90,7 +90,14 @@ Com uma separação carregada, cada stem aparece como uma faixa própria, logo a
 
 ## Formatos e cópia de reprodução
 
-Entrada: MP3, WAV, FLAC, M4A, AAC, OGG, validados contra os demuxers/decoders efetivamente presentes no FFmpeg (`GET /system/audio-formats`). Codecs que o Chromium/WebView2 decodifica direto (mp3, aac, flac, vorbis, opus, PCM 8/16/24 bits e float32) tocam a partir da cópia do original. Os demais (ex.: ALAC dentro de M4A, PCM 32 bits inteiro) recebem uma cópia FLAC sem perdas em `playback/playback.flac`, gerada na importação. Saída (F05+): WAV, FLAC, MP3.
+Entrada: MP3, WAV, FLAC, M4A, AAC, OGG, validados contra os demuxers/decoders efetivamente presentes no FFmpeg (`GET /system/audio-formats`). Codecs que o Chromium/WebView2 decodifica direto (mp3, aac, flac, vorbis, opus, PCM 8/16/24 bits e float32) tocam a partir da cópia do original. Os demais (ex.: ALAC dentro de M4A, PCM 32 bits inteiro) recebem uma cópia FLAC sem perdas em `playback/playback.flac`, gerada na importação. Saída: WAV, FLAC, MP3 e AAC/M4A pela exportação (ADR-022).
+
+## Exportação (ADR-022)
+
+- Painel "Exportar" no Music Studio (`features/export/ExportPanel.tsx`, `stores/exportStore.ts`): **Mixagem** ou **Stems** (com a escolha de quais), formato (WAV, FLAC, MP3, AAC/M4A), bits nos formatos sem perda (16 ou 24), **Música inteira** ou **Trecho do loop**. A linha de informação mostra velocidade e tom atuais; o volume geral não entra.
+- O pedido leva o estado real do `AudioEngine` (`playbackSnapshot`): camadas na ordem do motor de áudio, `layerLevel` e `layerPan` de cada uma, velocidade, tom, taxa do `AudioContext` e o loop.
+- O motor renderiza com a DLL nativa do Signalsmith (mesmo commit e mesmo laço do worklet, 14 canais), mistura com o algoritmo do `StereoPannerNode` e codifica com o FFmpeg na taxa original da música. O resultado mostra arquivos, duração, pico (dBFS) e aviso de clipping.
+- "Salvar como…" (um arquivo) ou "Salvar na pasta…" (vários) copia de `projects/<id>/exports/<job>/` para onde o usuário escolher. O original da música nunca é tocado.
 
 ## Decodificação sob demanda (ADR-019)
 

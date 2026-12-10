@@ -25,6 +25,8 @@ from musicallab_engine.api.schemas import (
     AnalyzeChordsIn,
     AnalyzeChordsOut,
     AudioFormatOut,
+    ExportIn,
+    ExportOut,
     BeatsEdit,
     BeatsOut,
     ChordsOut,
@@ -57,7 +59,10 @@ from musicallab_engine.ai_models.downloader import is_installed
 from musicallab_engine.audio import ffmpeg as ffmpeg_tools
 from musicallab_engine.audio import formats, pcm_cache
 from musicallab_engine.audio.importer import JOB_TYPE as IMPORT_JOB_TYPE
+from musicallab_engine.audio import stretch as native_stretch
 from musicallab_engine.config import Settings
+from musicallab_engine.export import encoder as export_encoder
+from musicallab_engine.export import job as export_job
 from musicallab_engine.db.models import (
     ACTIVE_JOB_STATUSES,
     Analysis,
@@ -762,6 +767,71 @@ def analyze_chords(
     )
     response.status_code = status.HTTP_202_ACCEPTED
     return AnalyzeChordsOut(job=_job_out(factory, job_id), chords=None)
+
+
+# -- export (ADR-022) -------------------------------------------------------------------
+_JOB_ID = re.compile(r"^[0-9a-f-]{36}$")
+_FORMAT_ENCODERS = {"wav": ("pcm_s16le", "pcm_s24le"), "flac": ("flac",), "mp3": ("libmp3lame",), "m4a": ("aac",)}
+_missing_encoders: list[str] | None = None
+
+
+def _encoders_missing_for(fmt: str) -> list[str]:
+    global _missing_encoders
+    if _missing_encoders is None:
+        _missing_encoders = export_encoder.missing_encoders()
+    return [name for name in _FORMAT_ENCODERS[fmt] if name in _missing_encoders]
+
+
+@router.post("/projects/{project_id}/exports", response_model=JobOut, status_code=status.HTTP_202_ACCEPTED)
+def start_export(
+    project_id: str, body: ExportIn, request: Request, manager: JobManagerDep
+) -> JobOut:
+    """Renders the mix or the stems as the app plays them now (the body is a snapshot of the
+    mixer, speed and pitch). Result: GET /projects/{id}/exports/{job_id}."""
+    factory: sessionmaker[Session] = request.app.state.session_factory
+    with factory() as session:
+        _get_project(session, project_id)
+        original = _original_track(session, project_id)
+        if original is None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Importe uma música antes de exportar")
+        ids = [layer.track_id for layer in body.layers]
+        if len(set(ids)) != len(ids) or ids[0] != original.id:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Camadas inválidas: a primeira deve ser a música original")
+        for track_id in ids[1:]:
+            track = session.get(Track, track_id)
+            if track is None or track.project_id != project_id or track.kind != "stem":
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, "Camada que não é um stem deste projeto")
+        if body.kind == "stems":
+            if not body.stem_ids or len(set(body.stem_ids)) != len(body.stem_ids) or not set(body.stem_ids) <= set(ids[1:]):
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, "Escolha os stems a exportar")
+        elif not any(layer.gain > 0 for layer in body.layers):
+            raise HTTPException(status.HTTP_409_CONFLICT, "Nada audível na mixagem: todos os canais estão mudos")
+        duration = original.duration_s or 0.0
+        if body.start_s >= duration or (body.end_s is not None and body.end_s - body.start_s < 0.5):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Trecho inválido para exportar")
+        if _active_job(session, export_job.JOB_TYPE, project_id=project_id) is not None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Já existe uma exportação em andamento neste projeto")
+    if not (body.rate == 1 and body.semitones == 0) and not native_stretch.available():
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Velocidade/tom indisponível para exportação nesta instalação")
+    if missing := _encoders_missing_for(body.format):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, f"O FFmpeg desta instalação não tem o codificador {', '.join(missing)}")
+    params = {"project_id": project_id, **body.model_dump()}
+    job_id = manager.submit(export_job.JOB_TYPE, params, project_id=project_id)
+    return _job_out(factory, job_id)
+
+
+@router.get("/projects/{project_id}/exports/{job_id}", response_model=ExportOut)
+def get_export(project_id: str, job_id: str, settings: SettingsDep, session: SessionDep) -> ExportOut:
+    _get_project(session, project_id)
+    if not _JOB_ID.fullmatch(job_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Exportação não encontrada")
+    path = export_job.manifest_path(settings, project_id, job_id)
+    if not path.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Exportação não encontrada (substituída por outra mais nova?)")
+    manifest = ExportOut.model_validate_json(path.read_text("utf-8"))
+    if any(not (settings.data_dir / f.relative_path).is_file() for f in manifest.files):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Arquivos da exportação não encontrados")
+    return manifest
 
 
 # -- jobs ----------------------------------------------------------------------------

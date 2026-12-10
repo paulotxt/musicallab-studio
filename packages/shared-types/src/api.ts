@@ -315,3 +315,71 @@ export interface PcmFile {
   sample_rate: number;
   channels: number;
 }
+
+// -- export (ADR-022) ------------------------------------------------------------------------
+
+export type ExportKind = "mix" | "stems";
+export type ExportFormat = "wav" | "flac" | "mp3" | "m4a";
+
+/** One AudioEngine layer as it plays now (gain and pan exactly as the app sets them). */
+export interface ExportLayer {
+  track_id: string;
+  /** Layer name: "original" or the stem name. */
+  name: string;
+  /** Display name used in the file name of a stem ("Voz"). */
+  label: string;
+  gain: number;
+  pan: number;
+}
+
+/** POST /projects/{id}/exports: a snapshot of what the user hears. */
+export interface ExportRequest {
+  kind: ExportKind;
+  format: ExportFormat;
+  /** WAV and FLAC only. */
+  bit_depth: 16 | 24;
+  /** The AudioContext rate (the playback PCM cache). */
+  sample_rate: number;
+  rate: number;
+  semitones: number;
+  start_s: number;
+  end_s: number | null;
+  /** Playback order: the original first. */
+  layers: ExportLayer[];
+  /** kind "stems": the stems to write. */
+  stem_ids: string[];
+}
+
+export interface ExportFile {
+  name: string;
+  label: string;
+  /** POSIX, relative to the engine data dir (projects/<id>/exports/<job>/...). */
+  relative_path: string;
+  size_bytes: number;
+  peak_dbfs: number | null;
+  /** Samples beyond full scale (they clip in the file). */
+  clipped_samples: number;
+  track_id: string | null;
+}
+
+/** GET /projects/{id}/exports/{job_id}. */
+export interface ExportResult {
+  job_id: string;
+  project_id: string;
+  kind: ExportKind;
+  format: ExportFormat;
+  format_label: string;
+  bit_depth: number | null;
+  /** Of the files (the song's rate; MP3 at most 48 kHz). */
+  sample_rate: number;
+  render_rate: number;
+  rate: number;
+  semitones: number;
+  start_s: number;
+  end_s: number;
+  duration_s: number;
+  /** Level of the stem files relative to the original (anti-clipping scale of the separation). */
+  stems_level_db: number;
+  processing_s: number;
+  files: ExportFile[];
+}

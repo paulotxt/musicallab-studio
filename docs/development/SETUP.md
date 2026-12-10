@@ -59,7 +59,13 @@ O Tauri abre a janela, inicia o motor Python do venv por caminho absoluto e cone
 
 ## Gerar o instalador (Fase 07)
 
-Três passos, nesta ordem. Os downloads ficam em cache (`build/_downloads`, `vendor/_download-ffmpeg-lgpl`) e são conferidos por tamanho e SHA-256.
+Os passos abaixo, nesta ordem. Os downloads ficam em cache (`build/_downloads`, `vendor/_download-ffmpeg-lgpl`, `vendor/signalsmith`) e são conferidos por tamanho e SHA-256.
+
+0. DLL do stretch para a exportação (ADR-022; precisa do Visual Studio 2022 com C++; baixa as fontes MIT fixadas e gera `engines\ai-engine\vendor\stretch\`). Também é preciso no desenvolvimento, para exportar com velocidade/tom:
+
+```powershell
+engines\ai-engine\.venv\Scripts\python.exe infrastructure\scripts\build_stretch.py
+```
 
 1. FFmpeg LGPL de distribuição (copia para `engines\ai-engine\vendor\ffmpeg-lgpl\`):
 

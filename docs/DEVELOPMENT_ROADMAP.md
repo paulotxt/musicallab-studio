@@ -68,7 +68,7 @@ Limitações conhecidas da Fase 03:
 - Parâmetros fixos (`shifts=1`, `overlap=0.25`, segmento do modelo); perfis de recursos e escolha manual de dispositivo **não implementados**.
 - Uma separação por vez (fila de GPU); até 30 min de música por separação; os stems são decodificados inteiros na memória do WebView (~23 MB por minuto por stem a 48 kHz).
 - Studio: só Original / Stems com liga/desliga e solo (o mixer veio na F04). A forma de onda principal continua sendo a do original.
-- Exportação de stems **não implementada** (F04/F05); os FLAC ficam em `projects/<id>/stems/`.
+- Exportação de stems **não implementada** (F04/F05); os FLAC ficam em `projects/<id>/stems/`. Feita depois, na etapa "Exportação" (2026-12-10).
 - Licença dos pesos do Demucs: VERIFICAR antes da distribuição (F07).
 
 ## Fase 04 — Mixer ✅ (2026-12-07)
@@ -259,3 +259,22 @@ Limitações conhecidas:
 - Arquivos de licença do torch têm caminhos de até 141 caracteres: pasta de instalação com mais de ~115 caracteres passa do limite de 260 do Windows.
 - Só Windows x64; sem atualização automática; pacote GPU exige driver com CUDA ≥ 13.0.
 - O motor de desenvolvimento roda dentro da virtualização do app Claude quando iniciado por ele: dados em `%LOCALAPPDATA%\Packages\Claude_…\LocalCache`. O app instalado pelo Explorer usa `%LOCALAPPDATA%\com.musicallab.studio`.
+
+## Etapa — Exportação ✅ (2026-12-10)
+Decisões do usuário: mixagem e stems; velocidade e tom "igual ao que se ouve" (Signalsmith, MIT); WAV, FLAC, MP3 e AAC/M4A (ADR-022).
+- [x] DLL nativa do Signalsmith Stretch (mesmo commit do npm 1.3.2) com o laço do worklet, `build_stretch.py` com fontes fixadas por SHA-256; paridade com o WASM: 88–90 dB de forma de onda sem tom, ≥ 46 dB de magnitude com tom
+- [x] Job `export_audio` (fila própria, cancelável): render em blocos a partir do cache PCM, mixagem com os ganhos reais do mixer, FFmpeg na taxa original, pico e clipping por arquivo, `export.json`, `export_history` (migração 0005 para `m4a`)
+- [x] Painel "Exportar" no Studio e comando Tauri `save_export_files` (só arquivos das exportações)
+- [x] Critério no app de dev (`export_acceptance.py`): **15/15** — clique em "Exportar": mixagem WAV 24 a 1,00× em 0,4 s, igual à saída gravada do master (resíduo −114,2 dB); 0,75×/+2 st em 4,4 s com 34,000 s (= 25,5 s ÷ 0,75), espectro de longo prazo 0,14 dB da reprodução (reprodução contra ela mesma: 0,13 dB), o próprio app acha 90 BPM e 36/36 acordes D A Bm G (tom D maior) no arquivo; 4 stems FLAC 16 com os nomes certos em 4,4 s; MP3 e M4A do loop de 8 s com 10,667 s; cancelar não deixa exportação; `save_export_files` recusa o banco e o original
+- [x] Música de 30 min a 0,75× (`--long`): 257 s, memória privada do motor +23 MB (o RSS sobe ~680 MB pelas páginas do PCM mapeado, que são do arquivo)
+- [x] Instalador novo gerado localmente (247,40 MiB, ainda com a versão 0.1.0) e instalado por cima nesta máquina, em silêncio, em 43 s: `phase07_acceptance.py` **14/14** (motor empacotado sobe no banco já migrado para 0005; batidas, acordes e separação na CPU) e `export_installed_check.py` **5/5** (build sem seam de dev; painel no Studio; mixagem 0,75×/+2 st em 4,1 s com 34,000 s; 4 stems FLAC 16; o comando de salvar recusa o banco)
+- [x] Regressões: suíte do motor 213 testes (2 pulados), front 133 testes, `tsc` limpo, `cargo test` 13
+- [x] Runtime empacotado leva `engine/stretch/` (DLL + licenças), com teste de fumaça da DLL pelo caminho de release e verificação de que ela só importa `KERNEL32.dll`. Aceitação repetida com esse runtime no app de dev (`MLAB_ENGINE_DIR`, torch CPU): **15/15**
+
+Achados no caminho:
+- A primeira comparação de espectro falhou (1,1 dB): a música de teste repete a cada 8 s e a correlação cruzada casava a gravação com a repetição errada. Com a busca limitada em volta da posição esperada, a diferença ficou em 0,14 dB; o render offline bate com a gravação em ≤ 0,2 dB por banda e o arquivo do job é igual ao render offline (1,2 × 10⁻⁷).
+
+Limitações conhecidas:
+- Com velocidade/tom, exportação e reprodução não coincidem amostra a amostra (a grade de 128 quadros depende de onde o Play começou); o som é o mesmo (espectro).
+- Só a exportação mais recente de cada projeto fica guardada no app; os arquivos salvos pelo usuário não são afetados.
+- O instalador publicado no GitHub (v0.1.0) não tem a exportação. O motor dele só conhece as migrações até 0004: num perfil que já passou pela 0005 ele não sobe (`Can't locate revision identified by '0005_export_m4a'`). Publicar um instalador novo (versão nova) antes de distribuir.
