@@ -277,4 +277,11 @@ Achados no caminho:
 Limitações conhecidas:
 - Com velocidade/tom, exportação e reprodução não coincidem amostra a amostra (a grade de 128 quadros depende de onde o Play começou); o som é o mesmo (espectro).
 - Só a exportação mais recente de cada projeto fica guardada no app; os arquivos salvos pelo usuário não são afetados.
-- O instalador publicado no GitHub (v0.1.0) não tem a exportação. O motor dele só conhece as migrações até 0004: num perfil que já passou pela 0005 ele não sobe (`Can't locate revision identified by '0005_export_m4a'`). Publicar um instalador novo (versão nova) antes de distribuir.
+- O instalador da v0.1.0 não tem a exportação. O motor dele só conhece as migrações até 0004: num perfil que já passou pela 0005 ele não sobe (`Can't locate revision identified by '0005_export_m4a'`). Resolvido para quem atualiza com a v0.2.0 (abaixo); voltar da 0.2.0 para a 0.1.0 continua sem funcionar.
+
+## Release v0.2.0 ✅ (2026-12-10)
+- [x] Versão 0.2.0 nos manifestos (npm, Cargo, Tauri, motor Python) e no README, que passa a listar a exportação (`281016a`)
+- [x] Runtime do motor e instalador gerados de novo: `MusicalLab Studio_0.2.0_x64-setup.exe`, 247,39 MiB, SHA-256 `8c2a1f6fd69f477b7581fab28fe82c88ea33282ea59dd2fb33373444f32ce157`
+- [x] Instalado por cima nesta máquina, pelo Explorer, em 38 s: `phase07_acceptance.py` **14/14** (motor empacotado informa 0.2.0) e `export_installed_check.py` **5/5**
+- [x] `git push` da `main` (`9cbc35c..281016a`) e Release v0.2.0 publicada como a mais recente, com o instalador `MusicalLab.Studio_0.2.0_x64-setup.exe` (digest do GitHub igual ao local; download conferido)
+- Suítes pytest, vitest e cargo não rodadas de novo: a mudança foi só o número da versão, e nenhum teste depende dele
