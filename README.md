@@ -135,4 +135,4 @@ Próximos passos: **letra sincronizada** e **gravação de prática**.
 
 O MusicalLab Studio usa componentes de código aberto, cada um com sua licença (lista completa em [`docs/LICENSE_AUDIT.md`](docs/LICENSE_AUDIT.md) e no arquivo `THIRD_PARTY_NOTICES.txt` que vai junto com o app). Os modelos de IA não acompanham o instalador: cada um é baixado do seu autor, e o app mostra a licença ao lado do botão de download.
 
-O código deste repositório ainda não tem uma licença de uso definida.
+O código deste repositório é proprietário: todos os direitos reservados (veja [`LICENSE`](LICENSE)). Ele está visível, mas não pode ser usado, copiado nem redistribuído sem autorização do autor.

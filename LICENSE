@@ -1,0 +1,23 @@
+MusicalLab Studio
+Copyright (c) 2026 Paulo Teixeira (paulotxt). Todos os direitos reservados.
+All rights reserved.
+
+Este código-fonte, os instaladores publicados e demais arquivos deste
+repositório são de propriedade exclusiva do autor. A publicação do código
+neste repositório não concede nenhuma licença de uso, cópia, modificação,
+distribuição, sublicenciamento ou venda, no todo ou em parte, sem autorização
+prévia e por escrito do autor.
+
+O uso do aplicativo instalado é regido pelos termos de uso que acompanham o
+instalador, quando houver.
+
+Componentes de terceiros incluídos ou copiados neste repositório continuam sob
+as suas próprias licenças, cujos avisos foram mantidos nos arquivos de origem.
+A lista completa está em docs/LICENSE_AUDIT.md e no arquivo
+THIRD_PARTY_NOTICES.txt que acompanha o aplicativo.
+
+This source code, the published installers and the other files in this
+repository are the exclusive property of the author. Publishing the code here
+grants no license to use, copy, modify, distribute, sublicense or sell it, in
+whole or in part, without the author's prior written permission. Third-party
+components keep their own licenses, as listed in docs/LICENSE_AUDIT.md.
